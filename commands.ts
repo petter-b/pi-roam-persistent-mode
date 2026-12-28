@@ -35,12 +35,7 @@ export function parsePersistentCommand(
   if (LIFECYCLE.has(rest))
     return { action: rest as "status" | "pause" | "resume" | "stop" };
 
-  const body =
-    rest === "start"
-      ? ""
-      : rest.startsWith("start ") || rest.startsWith("start\t")
-        ? rest.slice("start".length).trim()
-        : rest;
+  const body = rest.replace(/^start(?:\s+|$)/, "");
   if (!body) return { action: "invalid" };
 
   const parsed = parseBudgetAndObjective(body);

@@ -12,7 +12,18 @@ This authorizes **up to four rounds within a 15-minute window**. A round ends wh
 
 Version 0.2.0 is under development. The [published v0.1.0 release](https://github.com/petter-b/pi-roam-persistent-mode/tree/v0.1.0) requires an explicit `CONTINUE:` line and does not have the controls below.
 
-To try this branch on a **separate test server** running Pi Roam 1.12.0, clone the branch, then run `pi-roam plugin install "$PWD"` from its root. Use one source at a time for `homelab.persistent`. Enable the plugin and apply changes if prompted. The worker uses Pi Roam's harness; the web facet uses its transcript plugin.
+To test this branch with Pi Roam 1.12.0, run the following from the repository root. Export the committed files first: Pi Roam refuses to install a working directory that contains its bundled plugins under `node_modules`.
+
+```sh
+test_dir=$(mktemp -d)
+mkdir "$test_dir/source"
+git archive HEAD | tar -x -C "$test_dir/source"
+pi-roam start --dir "$test_dir" --host 127.0.0.1 --port 0
+pi-roam plugin install "$test_dir/source" --dir "$test_dir" --yes
+pi-roam plugin list --dir "$test_dir"
+```
+
+Check that `homelab.persistent` is `on` at version `0.2.0`. Keep the exported source in place while testing. When finished, run `pi-roam stop --dir "$test_dir"` in the same shell.
 
 ## Commands in 0.2.0
 
@@ -25,11 +36,13 @@ To try this branch on a **separate test server** running Pi Roam 1.12.0, clone t
 | `!persist resume` | Resume a paused objective with its original deadline and remaining rounds. |
 | `!persist stop` | End the objective. Only a new start can replace it. |
 
-Use literal brackets, 1–50 rounds and 1–180 whole minutes. Invalid budgets don't authorize work. The exact words `status`, `pause`, `resume`, `stop` and `start` are reserved; use `!persist start status` for an objective literally named “status”. Only the newest placed input in a batch is considered. Only a person's own message can authorize a run, not chat digests, expanded mentions, tool results, subagent reports or plugin inputs.
+You can put the budget and objective on the next line after `start`. Use literal brackets, 1–50 rounds and 1–180 whole minutes. Invalid budgets don't authorize work. The exact words `status`, `pause`, `resume`, `stop` and `start` are reserved; use `!persist start status` for an objective literally named “status”. Only the newest placed input in a batch is considered. Only a person's own message can authorize a run, not chat digests, expanded mentions, tool results, subagent reports or plugin inputs.
 
-Commands are chat messages, not shell commands. They take effect when Pi processes the input and may use a model request. Use **Pi Roam’s Stop button** to interrupt ongoing work immediately. Queued input takes precedence over another automatic round. Unrelated input, including a subagent report, can pause a run. Check status and resume explicitly. Pausing does not stop the clock.
+Commands are chat messages, not shell commands. They take effect when Pi processes the input and may use a model request. Use **Pi Roam’s Stop button** to interrupt ongoing work immediately. Queued input takes precedence over another automatic round. A queued `!persist status` reports the snapshot without spending a round. If a round was pending, it can still proceed within the original budget. Status never resumes a paused run. Unrelated input, including a subagent report, can pause a run. Check status and resume explicitly. Pausing does not stop the clock.
 
 ## How rounds end
+
+A model pause (tool or `PAUSE:` line) consumes its round, as does a final answer that triggers a failure or repetition guard. A human interruption before a final answer preserves the unfinished round. A tool that runs past the deadline can still report its result in that round.
 
 A normal answer now requests another round automatically. The agent can use these main-conversation tools:
 

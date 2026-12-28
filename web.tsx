@@ -1,3 +1,4 @@
+import { persistentActions, persistentStatusTool } from "./plugin.ts";
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import {
   toolCard,
@@ -32,12 +33,7 @@ const snapshotCard: ToolCard = {
   },
 };
 export default defineFacet((_host, self) => {
-  for (const tool of [
-    "persistent_status",
-    "persistent_progress",
-    "persistent_finish",
-    "persistent_pause",
-    "persistent_stop",
-  ])
-    toolCard(self, tool, snapshotCard);
+  toolCard(self, persistentStatusTool, snapshotCard);
+  for (const action of persistentActions)
+    toolCard(self, `persistent_${action}`, snapshotCard);
 });

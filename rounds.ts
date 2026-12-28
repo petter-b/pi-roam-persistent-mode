@@ -1,3 +1,5 @@
+export const MAX_PERSISTENT_ROUNDS = 50;
+
 export type Run = {
   objective: string;
   status: "active" | "paused" | "done" | "stopped";
@@ -15,8 +17,14 @@ export function start(
 ): Run {
   const trimmed = objective.trim();
   if (!trimmed) throw new Error("objective must not be empty");
-  if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > 50)
-    throw new Error("maxRounds must be an integer from 1 to 50");
+  if (
+    !Number.isInteger(maxRounds) ||
+    maxRounds < 1 ||
+    maxRounds > MAX_PERSISTENT_ROUNDS
+  )
+    throw new Error(
+      `maxRounds must be an integer from 1 to ${MAX_PERSISTENT_ROUNDS}`,
+    );
   if (!Number.isInteger(minutes) || minutes < 1 || minutes > 180)
     throw new Error("minutes must be an integer from 1 to 180");
   if (!Number.isFinite(now)) throw new Error("now must be a finite number");

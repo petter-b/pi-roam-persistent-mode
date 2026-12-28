@@ -30,7 +30,11 @@ import {
   type PersistentState,
 } from "./persistent-state.ts";
 import { parsePersistentCommand } from "./commands.ts";
-import { persistentPlugin } from "./plugin.ts";
+import {
+  persistentActions,
+  persistentStatusTool,
+  persistentPlugin,
+} from "./plugin.ts";
 
 /** A fork never inherits the authority to keep working. */
 export const PersistentDoc = defineDoc<PersistentState>({
@@ -87,10 +91,9 @@ function prompt(s: PersistentState) {
 }
 
 function persistentTools(boot: string) {
-  const actions = ["progress", "finish", "pause", "stop"] as const;
   return [
     defineTool({
-      name: "persistent_status",
+      name: persistentStatusTool,
       scope: "main",
       direct: true,
       description: "Read the current persistent run.",
@@ -102,7 +105,7 @@ function persistentTools(boot: string) {
         return { output: [{ type: "text", text: summary(state ?? {}) }] };
       },
     }),
-    ...actions.map((action) =>
+    ...persistentActions.map((action) =>
       defineTool({
         name: `persistent_${action}`,
         scope: "main",

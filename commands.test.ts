@@ -140,3 +140,18 @@ test("legacy multiline command keeps its objective", () => {
     minutes: 30,
   });
 });
+
+test("multiline start honors explicit budgets and rejects invalid ones", () => {
+  for (const whitespace of ["\n", "\r\n", "\t", "\u00a0"]) {
+    const prefix = `!persist start${whitespace}`;
+    assert.deepEqual(parsePersistentCommand(prefix + "[1 1] ship"), {
+      action: "start",
+      objective: "ship",
+      maxRounds: 1,
+      minutes: 1,
+    });
+    assert.deepEqual(parsePersistentCommand(prefix + "[0 1] ship"), {
+      action: "invalid",
+    });
+  }
+});
