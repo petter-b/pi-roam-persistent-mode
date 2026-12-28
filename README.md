@@ -16,7 +16,7 @@ On the Pi Roam server (tested with 1.12.0), install the tagged release:
 pi-roam plugin install git:github.com/petter-b/pi-roam-persistent-mode@v0.1.0
 ```
 
-Enable Persistent Mode and apply the change in Pi Roam's plugin controls if prompted. For development, clone this repository and run these commands from its root with Node 26:
+Enable Persistent Mode and apply the change in Pi Roam's plugin controls if prompted. For development, clone this repository and run these commands from its root with Node 26.15.1 or newer:
 
 ```sh
 npm ci --ignore-scripts
