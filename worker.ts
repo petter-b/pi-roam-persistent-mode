@@ -23,11 +23,13 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
   applyAction,
+  beginPersistentRequest,
   applyInput,
   pausePersistentRun,
   settleRound,
   type PersistentState,
 } from "./persistent-state.ts";
+import { parsePersistentCommand } from "./commands.ts";
 import { persistentPlugin } from "./plugin.ts";
 
 /** A fork never inherits the authority to keep working. */
@@ -159,13 +161,7 @@ export function createPersistentExtension(
               );
             if (restarted && previous === input)
               s.notice = "Worker restarted. Report the pause; do not resume.";
-            if (s.run?.status === "active") {
-              s.task = api.taskId;
-              if (api.now() >= s.run.deadline) {
-                pausePersistentRun(s, "budget", "budget exhausted");
-                s.notice = "Report that the budget expired.";
-              }
-            }
+            beginPersistentRequest(s, api.taskId, api.now());
             return prompt(s);
           }, ctx);
           if (content)
@@ -208,7 +204,7 @@ export function createPersistentExtension(
               s.input !== (await currentInput(tx))
             )
               return;
-            if (answer.stopReason !== "stop" || s.notice) {
+            if (answer.stopReason !== "stop") {
               pausePersistentRun(s, "interrupted", "Interrupted.");
               return;
             }
@@ -224,14 +220,23 @@ export function createPersistentExtension(
           if (api.conversationId !== root) return;
           await getHarness()?.commit(async (tx) => {
             const s = await tx.doc(PersistentDoc, root);
-            if (s.task === end.taskId)
-              pausePersistentRun(
-                s,
-                "interrupted",
-                end.kind === "unanswered"
-                  ? `Run ended: ${end.reason}`
-                  : "Continuation interrupted.",
-              );
+            if (s.task !== end.taskId || s.run?.status !== "active") return;
+            // Durable places queued input instead of taking our requested continuation.
+            if (end.kind !== "unanswered") {
+              const next = await currentInput(tx);
+              if (next !== undefined && next !== s.input) {
+                const text = personCommand(await tx.entry(next));
+                if (text && parsePersistentCommand(text)?.action === "status")
+                  return;
+              }
+            }
+            pausePersistentRun(
+              s,
+              "interrupted",
+              end.kind === "unanswered"
+                ? `Run ended: ${end.reason}`
+                : "Continuation interrupted.",
+            );
           }, ctx);
         },
       }),

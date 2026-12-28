@@ -260,3 +260,39 @@ test("tool pause on the only round leaves no round to resume", async (t) => {
   await send("!persist [1 5] work");
   assert.equal((await send("!persist resume"))?.status, "paused");
 });
+
+test("queued status observes without spending the pending round", async (t) => {
+  let report!: Promise<unknown>;
+  const { submit, send, faux, root, harness } = await session(t, [
+    async () => {
+      report = (await submit("!persist status")).wait(ctx);
+      return reply("working");
+    },
+    call("finish", "not authorized during status"),
+    reply("Reported"),
+    reply("DONE: verified"),
+  ]);
+  await send("!persist [2 5] work");
+  await report;
+  const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
+  assert.equal(run?.note, "verified");
+  assert.equal(run?.completedRounds, 2);
+  assert.equal(faux.state.callCount, 4);
+});
+for (const finish of [true, false])
+  test(`expiry during a tool permits settlement but no continuation (finish=${finish})`, async (t) => {
+    const { send, harness, root, faux } = await session(t, [
+      async () => {
+        await harness.commit(async (tx) => {
+          (await tx.doc(PersistentDoc, root.id)).run!.deadline = Date.now() - 1;
+        }, ctx);
+        return call("progress", "ready");
+      },
+      finish ? call("finish", "verified") : reply("more"),
+      reply("Finished"),
+    ]);
+    const run = await send("!persist [3 1] work");
+    assert.equal(run?.note, finish ? "verified" : "budget exhausted");
+    assert.equal(run?.completedRounds, 1);
+    assert.equal(faux.state.callCount, finish ? 3 : 2);
+  });

@@ -19,6 +19,7 @@ export type PersistentState = {
   run?: Run & {
     started: number;
     completedRounds: number;
+    roundStarted?: boolean;
     pauseReason?: PauseReason;
     progress: string;
     previous: string;
@@ -75,6 +76,7 @@ export function applyInput(
     else {
       run.status = "active";
       run.round = run.completedRounds + 1;
+      run.roundStarted = false;
       delete run.pauseReason;
       run.note = "";
       run.previous = "";
@@ -114,6 +116,22 @@ export function pausePersistentRun(
   run.note = note;
 }
 
+/** A post-tool generation belongs to the same round even if its task ID changes. */
+export function beginPersistentRequest(
+  s: PersistentState,
+  task: number,
+  now: number,
+) {
+  const run = s.run;
+  if (run?.status !== "active") return;
+  s.task = task;
+  if (run.roundStarted) return;
+  if (now >= run.deadline) {
+    pausePersistentRun(s, "budget", "budget exhausted");
+    s.notice = "Report that the budget expired.";
+  } else if (!s.notice) run.roundStarted = true;
+}
+
 /** Agent actions can narrow authority, never start or resume. */
 export function applyAction(
   s: PersistentState,
@@ -142,6 +160,13 @@ export function settleRound(
   const run = s.run;
   if (!run || run.status !== "active" || s.settled === task) return;
   s.settled = task;
+  // Only a status request can carry a notice while still active.
+  if (s.notice) {
+    delete s.notice;
+    if (now >= run.deadline)
+      pausePersistentRun(s, "budget", "budget exhausted");
+    return;
+  }
   const terminal = /^(DONE|STOP|PAUSE):[ \t]*(.*)$/m.exec(text);
   if (terminal) {
     const note = terminal[2].trim();
@@ -179,4 +204,5 @@ export function settleRound(
   if (next.status === "paused")
     return pausePersistentRun(s, "budget", next.note);
   Object.assign(run, next);
+  run.roundStarted = false;
 }
