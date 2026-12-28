@@ -250,3 +250,13 @@ test("a cold reopen preserves progress and pauses a previously active checkpoint
     await second.harness.close(ctx);
   }
 });
+
+test("tool pause on the only round leaves no round to resume", async (t) => {
+  const { send } = await session(t, [
+    call("pause", "waiting"),
+    reply("Waiting"),
+    reply("DONE: extra"),
+  ]);
+  await send("!persist [1 5] work");
+  assert.equal((await send("!persist resume"))?.status, "paused");
+});

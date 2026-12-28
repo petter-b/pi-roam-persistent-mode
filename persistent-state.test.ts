@@ -221,3 +221,24 @@ test("three failed rounds pause even when diagnostics differ", () => {
   assert.equal(s.run?.status, "paused");
   assert.match(s.run!.note, /failed/);
 });
+
+test("paused final answers consume a round, but a note cannot decide the budget", () => {
+  const s = fresh();
+  start(s, 1, 0, "!persist [2 5] test");
+  settleRound(s, 1, "PAUSE: budget exhausted", 1);
+  applyInput(s, 2, "boot1", "!persist resume", 2);
+  assert.equal(s.run?.status, "active");
+  assert.equal(s.run?.round, 2);
+  assert.equal(s.run?.note, "");
+  settleRound(s, 2, "PAUSE: waiting", 3);
+  applyInput(s, 3, "boot1", "!persist resume", 4);
+  assert.equal(s.run?.status, "paused");
+});
+for (const answer of ["ERROR: issue", "same"])
+  test(`guardrail at cap cannot grant another round: ${answer}`, () => {
+    const s = fresh();
+    start(s);
+    for (let i = 1; i <= 3; i++) settleRound(s, i, answer, i);
+    applyInput(s, 2, "boot1", "!persist resume", 4);
+    assert.equal(s.run?.status, "paused");
+  });

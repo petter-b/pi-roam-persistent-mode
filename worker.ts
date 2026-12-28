@@ -24,6 +24,7 @@ import {
 import {
   applyAction,
   applyInput,
+  pausePersistentRun,
   settleRound,
   type PersistentState,
 } from "./persistent-state.ts";
@@ -72,6 +73,8 @@ function summary(s: PersistentState) {
     deadline: new Date(r.deadline).toISOString(),
     progress: r.progress,
     note: r.note,
+    pauseReason: r.pauseReason,
+    completedRounds: r.completedRounds,
   });
 }
 function prompt(s: PersistentState) {
@@ -159,7 +162,7 @@ export function createPersistentExtension(
             if (s.run?.status === "active") {
               s.task = api.taskId;
               if (api.now() >= s.run.deadline) {
-                applyAction(s, "pause", "budget exhausted");
+                pausePersistentRun(s, "budget", "budget exhausted");
                 s.notice = "Report that the budget expired.";
               }
             }
@@ -206,7 +209,7 @@ export function createPersistentExtension(
             )
               return;
             if (answer.stopReason !== "stop" || s.notice) {
-              applyAction(s, "pause", "Interrupted.");
+              pausePersistentRun(s, "interrupted", "Interrupted.");
               return;
             }
             settleRound(s, api.taskId, text, api.now());
@@ -222,9 +225,9 @@ export function createPersistentExtension(
           await getHarness()?.commit(async (tx) => {
             const s = await tx.doc(PersistentDoc, root);
             if (s.task === end.taskId)
-              applyAction(
+              pausePersistentRun(
                 s,
-                "pause",
+                "interrupted",
                 end.kind === "unanswered"
                   ? `Run ended: ${end.reason}`
                   : "Continuation interrupted.",

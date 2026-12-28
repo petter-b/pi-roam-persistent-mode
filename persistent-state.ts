@@ -2,6 +2,14 @@ import { parsePersistentCommand } from "./commands.ts";
 import { advance, start, type Run } from "./rounds.ts";
 
 /** A single conversation's checkpoint. IDs come from Durable, never model arguments. */
+export type PauseReason =
+  | "user"
+  | "interrupted"
+  | "restart"
+  | "blocked"
+  | "budget"
+  | "failure"
+  | "repetition";
 export type PersistentState = {
   input?: number;
   boot?: string;
@@ -10,6 +18,8 @@ export type PersistentState = {
   notice?: string;
   run?: Run & {
     started: number;
+    completedRounds: number;
+    pauseReason?: PauseReason;
     progress: string;
     previous: string;
     repetitions: number;
@@ -27,7 +37,7 @@ export function applyInput(
   now: number,
 ) {
   if (s.boot !== boot) {
-    applyAction(s, "pause", "Worker restarted. Resume explicitly.");
+    pausePersistentRun(s, "restart", "Worker restarted. Resume explicitly.");
     s.boot = boot;
   }
   if (s.input !== undefined && input <= s.input) return;
@@ -39,6 +49,7 @@ export function applyInput(
     s.run = {
       ...start(command.objective, command.maxRounds, command.minutes, now),
       started: now,
+      completedRounds: 0,
       progress: "",
       previous: "",
       repetitions: 0,
@@ -55,18 +66,25 @@ export function applyInput(
     run.status = "stopped";
     run.note = "Stopped by user.";
   } else if (command?.action === "resume" && run?.status === "paused") {
-    if (now >= run.deadline || run.note === "budget exhausted")
+    if (
+      now >= run.deadline ||
+      !Number.isInteger(run.completedRounds) ||
+      run.completedRounds >= run.maxRounds
+    )
       s.notice = "Budget exhausted. Start a new objective.";
     else {
       run.status = "active";
+      run.round = run.completedRounds + 1;
+      delete run.pauseReason;
+      run.note = "";
       run.previous = "";
       run.failures = run.repetitions = 0;
       run.failed = false;
     }
   } else if (command?.action !== "status" && command?.action !== "resume") {
-    applyAction(
+    pausePersistentRun(
       s,
-      "pause",
+      command?.action === "pause" ? "user" : "interrupted",
       command?.action === "pause"
         ? "Paused by user."
         : "Interrupted by new input.",
@@ -83,6 +101,19 @@ export function applyInput(
     s.notice = "Report persistent mode status only.";
 }
 
+/** Interruptions do not consume a pending round. A model pause ends its round. */
+export function pausePersistentRun(
+  s: PersistentState,
+  reason: PauseReason,
+  note: string,
+) {
+  const run = s.run;
+  if (run?.status !== "active") return;
+  run.status = "paused";
+  run.pauseReason = reason;
+  run.note = note;
+}
+
 /** Agent actions can narrow authority, never start or resume. */
 export function applyAction(
   s: PersistentState,
@@ -94,8 +125,9 @@ export function applyAction(
   if (run?.status !== "active" || !value) return;
   if (action === "progress") run.progress = value;
   else {
-    run.status =
-      action === "finish" ? "done" : action === "stop" ? "stopped" : "paused";
+    run.completedRounds = run.round;
+    if (action === "pause") return pausePersistentRun(s, "blocked", value);
+    run.status = action === "finish" ? "done" : "stopped";
     run.note = value;
   }
 }
@@ -124,6 +156,7 @@ export function settleRound(
     );
     return;
   }
+  run.completedRounds = run.round;
   const summary = text.trim().replace(/\s+/g, " ").slice(0, 2000);
   run.failures =
     run.failed || !summary || /^(FAILED|ERROR):/i.test(summary)
@@ -133,14 +166,17 @@ export function settleRound(
   run.repetitions = summary === run.previous ? run.repetitions + 1 : 1;
   run.previous = summary;
   if (run.failures >= 3 || run.repetitions >= 3) {
-    applyAction(
+    pausePersistentRun(
       s,
-      "pause",
+      run.failures >= 3 ? "failure" : "repetition",
       run.failures >= 3
         ? "Three failed rounds."
         : "Repeated answer without progress.",
     );
     return;
   }
-  Object.assign(run, advance(run, now));
+  const next = advance(run, now);
+  if (next.status === "paused")
+    return pausePersistentRun(s, "budget", next.note);
+  Object.assign(run, next);
 }
