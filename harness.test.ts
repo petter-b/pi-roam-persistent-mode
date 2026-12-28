@@ -1,3 +1,7 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
@@ -25,7 +29,11 @@ function call(action: string, note?: string) {
     stopReason: "toolUse",
   });
 }
-async function session(t: TestContext, responses: FauxResponseStep[]) {
+async function session(
+  t: TestContext,
+  responses: FauxResponseStep[],
+  directory?: string,
+) {
   const faux = fauxProvider();
   faux.setResponses(responses);
   const models = createModels();
@@ -33,11 +41,13 @@ async function session(t: TestContext, responses: FauxResponseStep[]) {
   const registry = createRegistry();
   registry.install(createPersistentExtension(() => harness));
   const harness = await Harness.open(
-    new MemoryStorage(),
+    directory
+      ? await openNodeJsonlStorage(directory, ctx)
+      : new MemoryStorage(),
     { models, registry },
     ctx,
   );
-  t.after(() => harness.close(ctx));
+  if (!directory) t.after(() => harness.close(ctx));
   const root = await harness.root(ctx, {
     agent: { model: { provider: "faux", modelId: "faux-1" } },
   });
@@ -205,4 +215,38 @@ test("native Stop pauses the durable run", { timeout: 3000 }, async (t) => {
   await harness.commit(() => {}, ctx);
   const state = await harness.snapshot(PersistentDoc, root.id, ctx);
   assert.equal(state?.run?.status, "paused");
+});
+
+test("a cold reopen preserves progress and pauses a previously active checkpoint", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "persistent-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const first = await session(
+    t,
+    [call("progress", "built"), reply("PAUSE: waiting")],
+    dir,
+  );
+  try {
+    await first.send("!persist build");
+    // Model a crash after a durable write but before a run-end notification.
+    await first.harness.commit(async (tx) => {
+      const state = await tx.doc(PersistentDoc, first.root.id);
+      state.run!.status = "active";
+    }, ctx);
+  } finally {
+    await first.harness.close(ctx);
+  }
+  const second = await session(
+    t,
+    [reply("Paused."), reply("DONE: tests passed")],
+    dir,
+  );
+  try {
+    const snapshot = await second.send("!persist status");
+    assert.equal(snapshot?.progress, "built");
+    assert.equal(snapshot?.status, "paused");
+    assert.match(snapshot!.note, /restart/i);
+    assert.equal((await second.send("!persist resume"))?.status, "done");
+  } finally {
+    await second.harness.close(ctx);
+  }
 });
