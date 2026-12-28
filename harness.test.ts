@@ -130,6 +130,8 @@ test("a queued person message wins over automatic continuation", async (t) => {
   await send("!persist task");
   const status = await send("!persist status");
   assert.equal(status?.status, "paused");
+  assert.equal(status?.pauseReason, "user");
+  assert.equal(status?.note, "Paused by user.");
   assert.ok(faux.state.callCount <= 3);
 });
 test("agent inputs cannot start a run", async (t) => {
@@ -315,4 +317,22 @@ test("tool errors during queued status do not poison the next work round", async
   const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
   assert.equal(run?.note, "verified");
   assert.equal(run?.completedRounds, 4);
+});
+
+test("queued resume on an active run cannot reset a failure streak", async (t) => {
+  let resumed!: Promise<unknown>;
+  const { submit, send, root, harness } = await session(t, [
+    reply("ERROR: first"),
+    async () => {
+      resumed = (await submit("!persist resume")).wait(ctx);
+      return reply("ERROR: second");
+    },
+    reply("ERROR: third"),
+    reply("DONE: unexpected"),
+  ]);
+  await send("!persist [4 5] work");
+  await resumed;
+  const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
+  assert.equal(run?.pauseReason, "failure");
+  assert.equal(run?.completedRounds, 3);
 });

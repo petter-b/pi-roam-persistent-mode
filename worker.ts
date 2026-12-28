@@ -229,7 +229,14 @@ export function createPersistentExtension(
               const next = await currentInput(tx);
               if (next !== undefined && next !== s.input) {
                 const text = personCommand(await tx.entry(next));
-                if (text && parsePersistentCommand(text)?.action === "status")
+                // Let the placed command own the transition. A synthetic pause
+                // would mask a user pause or let resume reset active guardrails.
+                const action = text && parsePersistentCommand(text)?.action;
+                if (
+                  action === "status" ||
+                  action === "pause" ||
+                  action === "resume"
+                )
                   return;
               }
             }
