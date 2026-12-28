@@ -64,6 +64,7 @@ export function applyInput(
     run &&
     (run.status === "active" || run.status === "paused")
   ) {
+    delete run.pauseReason;
     run.status = "stopped";
     run.note = "Stopped by user.";
   } else if (command?.action === "resume" && run?.status === "paused") {
@@ -130,6 +131,11 @@ export function beginPersistentRequest(
     pausePersistentRun(s, "budget", "budget exhausted");
     s.notice = "Report that the budget expired.";
   } else if (!s.notice) run.roundStarted = true;
+}
+
+export function recordPersistentToolFailure(s: PersistentState, task: number) {
+  if (!s.notice && s.run?.status === "active" && s.task === task)
+    s.run.failed = true;
 }
 
 /** Agent actions can narrow authority, never start or resume. */

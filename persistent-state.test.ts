@@ -242,3 +242,12 @@ for (const answer of ["ERROR: issue", "same"])
     applyInput(s, 2, "boot1", "!persist resume", 4);
     assert.equal(s.run?.status, "paused");
   });
+
+test("stop clears a previous pause reason", () => {
+  const s = fresh();
+  start(s);
+  applyInput(s, 2, "boot1", "!persist pause", 1);
+  applyInput(s, 3, "boot1", "!persist stop", 2);
+  assert.equal(s.run?.status, "stopped");
+  assert.equal(s.run?.pauseReason, undefined);
+});

@@ -26,6 +26,7 @@ import {
   beginPersistentRequest,
   applyInput,
   pausePersistentRun,
+  recordPersistentToolFailure,
   settleRound,
   type PersistentState,
 } from "./persistent-state.ts";
@@ -183,8 +184,7 @@ export function createPersistentExtension(
             if (m?.role === "toolResult" && m.isError) {
               await getHarness()?.commit(async (tx) => {
                 const s = await tx.doc(PersistentDoc, root);
-                if (s.run?.status === "active" && s.task === api.taskId)
-                  s.run.failed = true;
+                recordPersistentToolFailure(s, api.taskId);
               }, ctx);
               break;
             }

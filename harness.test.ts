@@ -296,3 +296,23 @@ for (const finish of [true, false])
     assert.equal(run?.completedRounds, 1);
     assert.equal(faux.state.callCount, finish ? 3 : 2);
   });
+
+test("tool errors during queued status do not poison the next work round", async (t) => {
+  let report!: Promise<unknown>;
+  const { submit, send, root, harness } = await session(t, [
+    reply("ERROR: first"),
+    async () => {
+      report = (await submit("!persist status")).wait(ctx);
+      return reply("ERROR: second");
+    },
+    reply(fauxToolCall("unavailable_tool", {}), { stopReason: "toolUse" }),
+    reply("Status"),
+    reply("healthy"),
+    reply("DONE: verified"),
+  ]);
+  await send("!persist [4 5] work");
+  await report;
+  const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
+  assert.equal(run?.note, "verified");
+  assert.equal(run?.completedRounds, 4);
+});
