@@ -131,3 +131,12 @@ test("objective is trimmed", () => {
     minutes: 30,
   });
 });
+
+test("legacy multiline command keeps its objective", () => {
+  assert.deepEqual(parsePersistentCommand("!persist\nfirst\nsecond"), {
+    action: "start",
+    objective: "first\nsecond",
+    maxRounds: 5,
+    minutes: 30,
+  });
+});

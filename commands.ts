@@ -23,16 +23,12 @@ function parseBudgetAndObjective(
   return { objective: rest, maxRounds: 5, minutes: 30 };
 }
 
+/** Recognize explicit lifecycle commands or a legacy objective, never a partial budget. */
 export function parsePersistentCommand(
   text: string,
 ): PersistentCommand | undefined {
   const trimmed = text.trim();
-  if (
-    trimmed !== "!persist" &&
-    !trimmed.startsWith("!persist ") &&
-    !trimmed.startsWith("!persist\t")
-  )
-    return undefined;
+  if (!/^!persist(?:\s|$)/.test(trimmed)) return undefined;
   if (trimmed === "!persist") return { action: "invalid" };
 
   const rest = trimmed.slice("!persist".length).trim();
