@@ -5,7 +5,7 @@
     "typescript": "^7.1.2"
   },
   "name": "pi-roam-persistent-mode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "keywords": [
     "pi-roam-plugin"

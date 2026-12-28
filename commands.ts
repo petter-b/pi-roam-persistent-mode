@@ -1,0 +1,54 @@
+import { start } from "./rounds.ts";
+
+export type PersistentCommand =
+  | { action: "start"; objective: string; maxRounds: number; minutes: number }
+  | { action: "status" | "pause" | "resume" | "stop" | "invalid" };
+
+const LIFECYCLE = new Set(["status", "pause", "resume", "stop"]);
+
+function parseBudgetAndObjective(
+  rest: string,
+): { objective: string; maxRounds: number; minutes: number } | undefined {
+  if (rest.startsWith("[")) {
+    const match = /^\[([^\]\s]+) ([^\]\s]+)\]\s+([\s\S]+)$/.exec(rest);
+    if (!match) return undefined;
+    // Reject non-integer tokens before Number() coerces e.g. "0x10" or "1e2".
+    if (!/^\d+$/.test(match[1]) || !/^\d+$/.test(match[2])) return undefined;
+    return {
+      objective: match[3],
+      maxRounds: Number(match[1]),
+      minutes: Number(match[2]),
+    };
+  }
+  return { objective: rest, maxRounds: 5, minutes: 30 };
+}
+
+/** Recognize explicit lifecycle commands or a legacy objective, never a partial budget. */
+export function parsePersistentCommand(
+  text: string,
+): PersistentCommand | undefined {
+  const trimmed = text.trim();
+  if (!/^!persist(?:\s|$)/.test(trimmed)) return undefined;
+  if (trimmed === "!persist") return { action: "invalid" };
+
+  const rest = trimmed.slice("!persist".length).trim();
+  if (LIFECYCLE.has(rest))
+    return { action: rest as "status" | "pause" | "resume" | "stop" };
+
+  const body = rest.replace(/^start(?:\s+|$)/, "");
+  if (!body) return { action: "invalid" };
+
+  const parsed = parseBudgetAndObjective(body);
+  if (!parsed) return { action: "invalid" };
+  try {
+    start(parsed.objective, parsed.maxRounds, parsed.minutes, 0);
+  } catch {
+    return { action: "invalid" };
+  }
+  return {
+    action: "start",
+    objective: parsed.objective.trim(),
+    maxRounds: parsed.maxRounds,
+    minutes: parsed.minutes,
+  };
+}
