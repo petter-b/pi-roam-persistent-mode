@@ -1,6 +1,6 @@
 {
   "name": "homelab.persistent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "title": "Persistent Mode",
   "description": "Continue an explicit objective across bounded rounds in the main conversation.",
   "requires": ["pi.harness", "pi.transcript"]

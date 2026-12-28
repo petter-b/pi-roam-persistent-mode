@@ -1,22 +1,55 @@
 # Persistent Mode
 
-Give Pi Roam’s main agent a bounded objective in a normal chat message:
+Give Pi Roam’s main agent an objective and a budget. For example, send this as a normal chat message:
 
 ```text
 !persist [4 15] Find the failing parser test, fix the cause, and report the test output.
 ```
 
-The brackets are literal: **4 rounds total, 15 minutes**. Omit the bracketed pair for 5 rounds and 30 minutes. Limits: 1–50 rounds and 1–180 minutes. Start the message with `!persist`. Invalid settings do not enable continuation, but Pi still receives the message.
+This authorizes **up to four rounds within a 15-minute window**. A round ends when the model gives a final answer, not whenever it calls a tool. The agent keeps its existing permissions.
 
 ## Install
 
-On the Pi Roam server (tested with 1.12.0), install the tagged release:
+Version 0.2.0 is under development. The [published v0.1.0 release](https://github.com/petter-b/pi-roam-persistent-mode/tree/v0.1.0) requires an explicit `CONTINUE:` line and does not have the controls below.
 
-```sh
-pi-roam plugin install git:github.com/petter-b/pi-roam-persistent-mode@v0.1.0
-```
+To try this branch on a **separate test server** running Pi Roam 1.12.0, clone the branch, then run `pi-roam plugin install "$PWD"` from its root. Use one source at a time for `homelab.persistent`. Enable the plugin and apply changes if prompted. The worker uses Pi Roam's harness; the web facet uses its transcript plugin.
 
-Enable Persistent Mode and apply the change in Pi Roam's plugin controls if prompted. For development, clone this repository and run these commands from its root with Node 26.15.1 or newer:
+## Commands in 0.2.0
+
+| Send in the main conversation | Effect |
+| --- | --- |
+| `!persist objective` | Start with five rounds and 30 minutes. |
+| `!persist start [4 15] objective` | Replace the previous objective. `start` and the bracketed pair are optional. |
+| `!persist status` | Ask the agent to report the saved state, progress, round and deadline. |
+| `!persist pause` | Pause without discarding progress. |
+| `!persist resume` | Resume a paused objective with its original deadline and remaining rounds. |
+| `!persist stop` | End the objective. Only a new start can replace it. |
+
+Use literal brackets, 1–50 rounds and 1–180 whole minutes. Invalid budgets don't authorize work. The exact words `status`, `pause`, `resume`, `stop` and `start` are reserved; use `!persist start status` for an objective literally named “status”. Only the newest placed input in a batch is considered. Only a person's own message can authorize a run, not chat digests, expanded mentions, tool results, subagent reports or plugin inputs.
+
+Commands are chat messages, not shell commands. They take effect when Pi processes the input and may use a model request. Use **Pi Roam’s Stop button** to interrupt ongoing work immediately. Queued input takes precedence over another automatic round. Unrelated input, including a subagent report, can pause a run. Check status and resume explicitly. Pausing does not stop the clock.
+
+## How rounds end
+
+A normal answer now requests another round automatically. The agent can use these main-conversation tools:
+
+| Tool | Input and effect |
+| --- | --- |
+| `persistent_progress` | `note`: save a checkpoint without ending the round. |
+| `persistent_finish` | `note`: record verification evidence and mark the run done. |
+| `persistent_pause` | `note`: record a blocker or question. |
+| `persistent_stop` | `note`: explain why to end the run. |
+| `persistent_status` | No arguments. Read the current snapshot. |
+
+Tool results have native transcript cards. Each card is a snapshot, not a live control. Notes must contain text and are limited to 4,000 characters. Legacy `DONE: evidence`, `PAUSE: reason` and `STOP: reason` lines also end the loop. `CONTINUE:` still works but is optional. The plugin records evidence; it does not independently verify it.
+
+The plugin pauses after three consecutive failed rounds (tool errors, empty answers or answers starting with `ERROR:` or `FAILED:`) or three matching answers after whitespace normalization and truncation to 2,000 characters. These are heuristics, not semantic progress checks. Native aborts and run failures interrupt the loop. Exhausted budgets require a new start. **The deadline limits continuation, not tokens or the duration of a running tool.**
+
+One Durable document per main conversation stores the objective, progress and round state. Forks start empty. A worker restart or plugin reload fences off the previous worker's active state; the next request pauses it unless a person explicitly starts or resumes. Pi Roam can still recover pending tasks. This does not cancel external jobs. Version 0.2.0 does not import historical 0.1.0 runs.
+
+## Development
+
+Use Node 26.15.1 or newer. Run from the repository root:
 
 ```sh
 npm ci --ignore-scripts
@@ -24,10 +57,6 @@ npm run check
 npm test
 ```
 
-## How it stops
+Tests use Pi Durable with a scripted provider, memory storage and an on-disk JSONL reopen. They need no model API key.
 
-The agent uses its existing tools and permissions. It can request another round by ending a normal answer with `CONTINUE: next concrete step`. Pi Roam's `onYield` hook continues only if the budget allows and no input or reset is queued. `DONE:` with evidence, `PAUSE:` with a question, `STOP:` with a reason, or an answer without the continuation line ends the loop. Use Pi Roam's Stop control to interrupt work. Send a new `!persist` message to resume with a fresh budget.
-
-The deadline limits **new rounds**, not individual tool calls or tokens. Each round can include many calls. The worker reads up to 128 recent transcript entries; if it cannot find the original human command, it won't continue. A different input, including a subagent report, ends that authorization. Pi Roam handles recovery of in-flight work; restarting the server is not a pause control.
-
-Inspired by [MiaAI-Lab/omp-persistent-mode](https://github.com/MiaAI-Lab/omp-persistent-mode). This is a native worker plugin, not an OMP extension. It asks for evidence but does not independently verify completion. It does not add a team runner, wait timers, saved pause state, or a status panel.
+Inspired by [MiaAI-Lab/omp-persistent-mode](https://github.com/MiaAI-Lab/omp-persistent-mode). Native Pi Roam plugin, not an OMP extension.
