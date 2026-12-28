@@ -1,0 +1,133 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parsePersistentCommand } from "./commands.ts";
+
+test("bare form uses defaults 5/30", () => {
+  assert.deepEqual(parsePersistentCommand("!persist ship it"), {
+    action: "start",
+    objective: "ship it",
+    maxRounds: 5,
+    minutes: 30,
+  });
+});
+
+test("bracket budget form", () => {
+  assert.deepEqual(parsePersistentCommand("!persist [4 15] ship it"), {
+    action: "start",
+    objective: "ship it",
+    maxRounds: 4,
+    minutes: 15,
+  });
+  assert.deepEqual(parsePersistentCommand("!persist [50 180] x"), {
+    action: "start",
+    objective: "x",
+    maxRounds: 50,
+    minutes: 180,
+  });
+  assert.deepEqual(parsePersistentCommand("!persist [1 1] x"), {
+    action: "start",
+    objective: "x",
+    maxRounds: 1,
+    minutes: 1,
+  });
+});
+
+test("explicit start form, with and without budget", () => {
+  assert.deepEqual(parsePersistentCommand("!persist start [4 15] ship it"), {
+    action: "start",
+    objective: "ship it",
+    maxRounds: 4,
+    minutes: 15,
+  });
+  assert.deepEqual(parsePersistentCommand("!persist start ship it"), {
+    action: "start",
+    objective: "ship it",
+    maxRounds: 5,
+    minutes: 30,
+  });
+  // "status" after start is an objective, not a lifecycle command.
+  assert.deepEqual(parsePersistentCommand("!persist start status"), {
+    action: "start",
+    objective: "status",
+    maxRounds: 5,
+    minutes: 30,
+  });
+});
+
+test("exact lifecycle commands", () => {
+  for (const action of ["status", "pause", "resume", "stop"] as const)
+    assert.deepEqual(parsePersistentCommand(`!persist ${action}`), { action });
+});
+
+test("non-commands return undefined", () => {
+  assert.equal(parsePersistentCommand("hello"), undefined);
+  assert.equal(parsePersistentCommand(""), undefined);
+  assert.equal(parsePersistentCommand("!persistx ship"), undefined);
+  assert.equal(parsePersistentCommand("!per ship"), undefined);
+  assert.equal(parsePersistentCommand("ship !persist"), undefined);
+});
+
+test("invalid: empty objective", () => {
+  assert.deepEqual(parsePersistentCommand("!persist"), { action: "invalid" });
+  assert.deepEqual(parsePersistentCommand("!persist   "), {
+    action: "invalid",
+  });
+  assert.deepEqual(parsePersistentCommand("!persist start"), {
+    action: "invalid",
+  });
+  assert.deepEqual(parsePersistentCommand("!persist [4 15]"), {
+    action: "invalid",
+  });
+  assert.deepEqual(parsePersistentCommand("!persist [4 15]   "), {
+    action: "invalid",
+  });
+});
+
+test("invalid: malformed budgets", () => {
+  for (const input of [
+    "!persist [4] ship",
+    "!persist [4 15 ship",
+    "!persist [4 15]ship",
+    "!persist [ 4 15] ship",
+    "!persist [4  15] ship",
+    "!persist [4 15 ] ship",
+    "!persist [] ship",
+    "!persist [4 15 20] ship",
+    "!persist start [4] ship",
+  ])
+    assert.deepEqual(
+      parsePersistentCommand(input),
+      { action: "invalid" },
+      input,
+    );
+});
+
+test("invalid: non-integer or out-of-range budgets", () => {
+  for (const input of [
+    "!persist [4.5 15] ship",
+    "!persist [4 15.5] ship",
+    "!persist [-1 15] ship",
+    "!persist [4 -5] ship",
+    "!persist [x 15] ship",
+    "!persist [4 y] ship",
+    "!persist [1e1 15] ship",
+    "!persist [0 15] ship",
+    "!persist [51 15] ship",
+    "!persist [4 0] ship",
+    "!persist [4 181] ship",
+  ])
+    assert.deepEqual(
+      parsePersistentCommand(input),
+      { action: "invalid" },
+      input,
+    );
+});
+
+test("objective is trimmed", () => {
+  assert.deepEqual(parsePersistentCommand("!persist   ship it  "), {
+    action: "start",
+    objective: "ship it",
+    maxRounds: 5,
+    minutes: 30,
+  });
+});
