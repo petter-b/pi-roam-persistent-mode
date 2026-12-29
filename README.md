@@ -12,11 +12,13 @@ This authorizes **up to four rounds within a 15-minute window**. A round ends wh
 
 ## Install or upgrade
 
-This README describes **unreleased v0.2.0**. For the published version, follow the [v0.1.0 instructions](https://github.com/petter-b/pi-roam-persistent-mode/tree/v0.1.0). On v0.1.0, `!persist stop` starts an objective named “stop” instead of stopping work.
+For a fresh install on the default Pi Roam server, run `pi-roam plugin install git:github.com/petter-b/pi-roam-persistent-mode@v0.2.0`. Check `pi-roam plugin list` for `homelab.persistent` at `0.2.0` and confirm it is on.
 
-For the changes and migration steps, see the [draft release notes](RELEASE-NOTES.md) and [upgrade and rollback guide](UPGRADE.md). Version 0.2.0 requires `pi.harness` and `pi.transcript`.
+**Already running v0.1.0?** Follow the [upgrade and rollback guide](UPGRADE.md) before using the new controls. On v0.1.0, `!persist stop` starts an objective named “stop” instead of stopping work.
 
-### Try the candidate in isolation
+Version 0.2.0 requires `pi.harness` and `pi.transcript`. See the [release notes](RELEASE-NOTES.md) for what changed.
+
+### Try a checkout in isolation
 
 Use Node 26.15.1 or newer, Git, tar and the Pi Roam CLI (tested with 1.12.0). Run the following in a fresh Bash shell at the repository root. If you don't have the CLI on your PATH, run `npm ci --ignore-scripts` and then `export PATH="$PWD/node_modules/.bin:$PATH"` first.
 

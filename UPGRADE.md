@@ -1,6 +1,6 @@
 # Upgrade and rollback: Persistent Mode v0.2.0
 
-**Before release:** the `v0.2.0` tag does not exist yet. Use the [isolated candidate test](README.md#try-the-candidate-in-isolation) instead of changing your running installation.
+To test without changing your running installation, [try a checkout in isolation](README.md#try-a-checkout-in-isolation).
 
 ## Before switching versions
 
@@ -9,7 +9,7 @@
 - The examples assume a single Git source installed with `plugin install`. For an installed folder, use its recorded source instead. Don’t remove a shared source containing other plugins or install two copies of `homelab.persistent`.
 - Check Node (26.15.1 or newer), Pi Roam (tested with 1.12.0), `pi.harness` and `pi.transcript`. Confirm the target tag exists before removing anything. If a command fails, stop and inspect `plugin sources` and `plugin list` before retrying or restoring the previous source.
 
-## Upgrade from v0.1.0 after release
+## Upgrade from v0.1.0
 
 Review saved prompts first. Ordinary answers now continue automatically within budget. `status`, `pause`, `resume` and `stop` alone after `!persist` are commands, and a leading `start` introduces the objective. Prefix a literal objective with `!persist start`, for example `!persist start stop`.
 

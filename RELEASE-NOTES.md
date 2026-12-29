@@ -1,4 +1,4 @@
-# Persistent Mode v0.2.0 — draft release notes
+# Persistent Mode v0.2.0 — release notes
 
 Persistent Mode now remembers progress in each main conversation. Ask `!persist status` for the latest checkpoint, pause with `!persist pause` and pick up with `!persist resume`. The original deadline still applies. Forks start without a run.
 
@@ -24,4 +24,4 @@ If you send `!!persist`, omit the objective or enter an invalid budget, no new r
 
 Use Node 26.15.1 or newer and Pi Roam with `pi.harness` and `pi.transcript` (tested on Pi Roam 1.12.0). Save unfinished work and review prompts that begin with `start` or use a command word as the entire objective. Old runs do not migrate. Confirm the installed version before using the new controls: **on v0.1.0, `!persist stop` starts work**.
 
-[Upgrade and rollback](https://github.com/petter-b/pi-roam-persistent-mode/blob/main/UPGRADE.md) · [Command reference](https://github.com/petter-b/pi-roam-persistent-mode/blob/main/README.md#commands-in-020) · [Changelog](https://github.com/petter-b/pi-roam-persistent-mode/blob/main/CHANGELOG.md)
+[Upgrade and rollback](https://github.com/petter-b/pi-roam-persistent-mode/blob/v0.2.0/UPGRADE.md) · [Command reference](https://github.com/petter-b/pi-roam-persistent-mode/blob/v0.2.0/README.md#commands-in-020) · [Changelog](https://github.com/petter-b/pi-roam-persistent-mode/blob/v0.2.0/CHANGELOG.md)
