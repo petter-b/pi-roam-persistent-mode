@@ -8,9 +8,15 @@ Give Pi Roam’s main agent an objective and a budget. For example, send this as
 
 This authorizes **up to four rounds within a 15-minute window**. A round ends when the model gives a final answer, not whenever it calls a tool. The agent keeps its existing permissions.
 
-## Install
+**In v0.2.0, an ordinary answer can start another round without `CONTINUE:`.** Use a small budget for your first run. Send `!persist stop` alone to end the run or use Pi Roam’s **Stop** button to interrupt work immediately.
 
-Version 0.2.0 is under development. The [published v0.1.0 release](https://github.com/petter-b/pi-roam-persistent-mode/tree/v0.1.0) requires an explicit `CONTINUE:` line and does not have the controls below.
+## Install or upgrade
+
+This README describes **unreleased v0.2.0**. For the published version, follow the [v0.1.0 instructions](https://github.com/petter-b/pi-roam-persistent-mode/tree/v0.1.0). On v0.1.0, `!persist stop` starts an objective named “stop” instead of stopping work.
+
+For the changes and migration steps, see the [draft release notes](RELEASE-NOTES.md) and [upgrade and rollback guide](UPGRADE.md). Version 0.2.0 requires `pi.harness` and `pi.transcript`.
+
+### Try the candidate in isolation
 
 Use Node 26.15.1 or newer, Git, tar and the Pi Roam CLI (tested with 1.12.0). Run the following in a fresh Bash shell at the repository root. If you don't have the CLI on your PATH, run `npm ci --ignore-scripts` and then `export PATH="$PWD/node_modules/.bin:$PATH"` first.
 
@@ -42,11 +48,17 @@ Check that `homelab.persistent` is `on` at version `0.2.0`. Keep the exported so
 | `!persist resume` | Resume a paused objective with its original deadline and remaining rounds. |
 | `!persist stop` | End the objective. Only a new start can replace it. |
 
-You can put the budget and objective on the next line after `start`. Use literal brackets, 1–50 rounds and 1–180 whole minutes. Invalid budgets don't authorize work. A leading `start` introduces the objective: write `!persist start start the server` to retain the verb. The standalone commands `status`, `pause`, `resume` and `stop` are reserved; use `!persist start status` for an objective literally named “status”. Only the newest placed input in a batch is considered. Only a person's own message can authorize a run, not chat digests, expanded mentions, tool results, subagent reports or plugin inputs.
+You can put the budget and objective on the next line after `start`. Use literal brackets and one space between the numbers: 1–50 rounds and 1–180 whole minutes. Invalid budgets don't authorize work. A leading `start` introduces the objective: write `!persist start start the server` to retain the verb. The standalone commands `status`, `pause`, `resume` and `stop` are reserved; use `!persist start status` for an objective literally named “status”.
+
+When Pi processes several inputs together, only the newest one counts. Only a person’s own message can authorize a run, not chat digests, expanded mentions, tool results, subagent reports or plugin inputs.
 
 Use `!persist stop` on its own. For compatibility, `!persist stop now` starts a new objective named “stop now” with the default budget; it does not stop the run.
 
-Commands are chat messages, not shell commands. They take effect when Pi processes the input and may use a model request. Use **Pi Roam’s Stop button** to interrupt ongoing work immediately. Queued input takes precedence over another automatic round. A queued `!persist status` reports the snapshot without spending a round. Sending `!persist resume` while already active also requests a report only. It does not reset failure or repetition counts. If a round was pending, it can still proceed within the original budget. Status never resumes a paused run. Unrelated input, including a subagent report, can pause a run. Check status and resume explicitly. Pausing does not stop the clock.
+Start a chat message with exactly one exclamation mark: `!persist`, not `!!persist`. These are not shell commands. They take effect when Pi processes the input and may use a model request. Use **Pi Roam’s Stop button** to interrupt ongoing work immediately. Queued input takes precedence over another automatic round.
+
+A queued `!persist status` reports the snapshot without spending a round. Sending `!persist resume` while already active also requests a report only. It does not reset failure or repetition counts. If a round was pending, it can still proceed within the original budget. Status never resumes a paused run.
+
+Unrelated input, including a subagent report, can pause a run. Check status and resume explicitly. Pausing does not stop the clock.
 
 ## How rounds end
 
@@ -64,7 +76,7 @@ A normal answer now requests another round automatically. The agent can use thes
 
 Tool results have native transcript cards. Each card is a snapshot, not a live control. Notes must contain text and are limited to 4,000 characters. Legacy `DONE: evidence`, `PAUSE: reason` and `STOP: reason` lines also end the loop. Bare `DONE:` or `PAUSE:` pauses with a missing-evidence message. Bare `STOP:` still stops. `CONTINUE:` still works but is optional. The plugin records evidence; it does not independently verify it.
 
-The plugin pauses after three consecutive failed rounds (tool errors, empty answers or answers starting with `ERROR:` or `FAILED:`) or three matching answers after whitespace normalization and truncation to 2,000 characters. These are heuristics, not semantic progress checks. Native aborts and run failures interrupt the loop. Exhausted budgets require a new start. **The deadline limits continuation, not tokens or the duration of a running tool.**
+The plugin pauses after three consecutive failed rounds (tool errors, empty answers or answers starting with `ERROR:` or `FAILED:`) or three consecutive matching answers after whitespace normalization and truncation to 2,000 characters. These are heuristics, not semantic progress checks. Native aborts and run failures interrupt the loop. Exhausted budgets require a new start. **The deadline limits continuation, not tokens or the duration of a running tool.**
 
 One Durable document per main conversation stores the objective, progress and round state. Forks start empty. A worker restart or plugin reload fences off the previous worker's active state; the next request pauses it unless a person explicitly starts or resumes. Pi Roam can still recover pending tasks. This does not cancel external jobs. Version 0.2.0 does not import historical 0.1.0 runs.
 
