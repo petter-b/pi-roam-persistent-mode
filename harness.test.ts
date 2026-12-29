@@ -436,6 +436,13 @@ for (const said of ["!persist inspect @file", "inspect @file"])
       said.startsWith("!persist") ? "inspect @file" : undefined,
     );
   });
+async function latestToolResult(
+  conversation: Awaited<ReturnType<typeof session>>["root"],
+) {
+  return (await conversation.entries({}, 12, undefined, ctx)).items
+    .flatMap((e) => e.model ?? [])
+    .find((m) => m.role === "toolResult");
+}
 for (const note of ["   ", "x".repeat(4000), "x".repeat(4001)])
   test(`progress validation for ${note.length} chars`, async (t) => {
     const { send, root } = await session(t, [
@@ -443,44 +450,61 @@ for (const note of ["   ", "x".repeat(4000), "x".repeat(4001)])
       reply("PAUSE: check"),
     ]);
     const run = await send("!persist test");
-    const result = (await root.entries({}, 12, undefined, ctx)).items
-      .flatMap((e) => e.model ?? [])
-      .find((m) => m.role === "toolResult");
+    const result = await latestToolResult(root);
     assert.ok(result?.role === "toolResult");
     assert.equal(!!result.isError, note.length !== 4000);
     assert.equal(run?.progress, note.length === 4000 ? note : "");
   });
 
-test("a fork cannot use persistent tools to change the parent", async (t) => {
-  const { root, send, harness } = await session(t, [
-    reply("PAUSE: waiting"),
-    call("finish", "wrong conversation"),
-    reply("denied"),
-  ]);
-  const parent = await send("!persist work");
-  const { items } = await root.entries({}, 1, undefined, ctx);
-  const fork = await root.fork(
-    items[0].id,
-    {
-      ownership: { kind: "ownerless" },
-      agent: { model: { provider: "faux", modelId: "faux-1" } },
-    },
-    ctx,
-  );
-  assert.equal(
-    (await (await fork.submit(inputDraft(person, "check", []), ctx)).wait(ctx))
-      .status,
-    "done",
-  );
-  const result = (await fork.entries({}, 10, undefined, ctx)).items
-    .flatMap((e) => e.model ?? [])
-    .find((m) => m.role === "toolResult");
-  assert.ok(result?.role === "toolResult" && result.isError);
-  assert.deepEqual(
-    (await harness.snapshot(PersistentDoc, root.id, ctx))?.run,
-    parent,
-  );
-});
+test(
+  "a fork cannot use persistent tools to change an active parent",
+  { timeout: 5000 },
+  async (t) => {
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const { root, submit, harness } = await session(t, [
+      async () => {
+        started.resolve();
+        await release.promise;
+        return reply("DONE: parent finished");
+      },
+      call("finish", "wrong conversation"),
+      reply("denied"),
+    ]);
+    const pending = await submit("!persist work");
+    await started.promise;
+    try {
+      const parent = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
+      assert.equal(parent?.status, "active");
+      const { items } = await root.entries({}, 1, undefined, ctx);
+      const fork = await root.fork(
+        items[0].id,
+        {
+          ownership: { kind: "ownerless" },
+          agent: { model: { provider: "faux", modelId: "faux-1" } },
+        },
+        ctx,
+      );
+      assert.equal(
+        (
+          await (
+            await fork.submit(inputDraft(person, "check", []), ctx)
+          ).wait(ctx)
+        ).status,
+        "done",
+      );
+      const result = await latestToolResult(fork);
+      assert.ok(result?.role === "toolResult" && result.isError);
+      assert.deepEqual(
+        (await harness.snapshot(PersistentDoc, root.id, ctx))?.run,
+        parent,
+      );
+    } finally {
+      release.resolve();
+      await pending.wait(ctx);
+    }
+  },
+);
 test("a malformed input without a person text block cannot grant authority", async (t) => {
   const { root, harness } = await session(t, [reply("DONE: no work")]);
   const draft = inputDraft(person, "!persist hidden", []);

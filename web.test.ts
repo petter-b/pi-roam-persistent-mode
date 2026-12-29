@@ -26,11 +26,12 @@ const loader = registerHooks({
 const { snapshotCard } = await import("./web.tsx").finally(() =>
   loader.deregister(),
 );
-function render(output: string) {
+function render(output: string, expectedCard = true) {
   const Result = snapshotCard.result!;
   const call = { output } as Parameters<
     NonNullable<typeof snapshotCard.hasResult>
   >[0];
+  assert.equal(snapshotCard.hasResult!(call), expectedCard);
   return renderToStaticMarkup(createElement(Result, { call, inline: false }));
 }
 test("transcript card renders round, deadline and escaped progress", () => {
@@ -53,4 +54,4 @@ test("transcript card renders round, deadline and escaped progress", () => {
   assert.match(html, /&lt;testing&gt;/);
 });
 test("malformed results have no transcript card", () =>
-  assert.equal(render("invalid"), ""));
+  assert.equal(render("invalid", false), ""));
