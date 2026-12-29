@@ -335,6 +335,8 @@ test("queued resume on an active run cannot reset a failure streak", async (t) =
       resumed = (await submit("!persist resume")).wait(ctx);
       return reply("ERROR: second");
     },
+    call("finish", "must not complete during report"),
+    reply("DONE: already active"),
     reply("ERROR: third"),
     reply("DONE: unexpected"),
   ]);

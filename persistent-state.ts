@@ -16,6 +16,8 @@ export type PersistentRun = SnapshotRun & {
   failed: boolean;
 };
 const reportPrompts = {
+  alreadyActive:
+    "Report that the objective is already active. Do not resume or reset it.",
   status: "Report persistent mode status only.",
   budget: "Budget exhausted. Start a new objective.",
   expired: "Report that the budget expired.",
@@ -120,6 +122,8 @@ function applyInput(
     delete run.pauseReason;
     run.status = "stopped";
     run.note = "Stopped by user.";
+  } else if (command?.action === "resume" && run?.status === "active") {
+    s.report = "alreadyActive";
   } else if (command?.action === "resume" && run?.status === "paused") {
     if (isBudgetExhausted(run, now)) s.report = "budget";
     else {
@@ -255,7 +259,7 @@ export function settleTurn(
   // A retry after our commit must replay the decision without charging twice.
   if (s.settled === req.task) return continuationPrompt(run);
   s.settled = req.task;
-  // Only a status request can carry a notice while still active.
+  // A status or redundant resume report leaves the pending work round untouched.
   if (s.report) {
     delete s.report;
     if (req.now >= run.deadline) {

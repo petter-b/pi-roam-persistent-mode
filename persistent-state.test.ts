@@ -476,3 +476,13 @@ test("legacy report checkpoints stay read-only regardless of saved wording", () 
   );
   assert.equal(s.run?.status, "active");
 });
+
+test("redundant resume reports active state without consuming work or resetting guardrails", () => {
+  const s = fresh();
+  request(s);
+  settle(s, 1, "ERROR: failed", 1);
+  const checkpoint = structuredClone(s.run);
+  assert.match(request(s, 2, 2, "!persist resume") ?? "", /already active/i);
+  assert.match(settle(s, 2, "STOP: report only", 3) ?? "", /Round 2\/3/);
+  assert.deepEqual(s.run, checkpoint);
+});
