@@ -11,7 +11,7 @@ import {
 import { readStatusCard } from "./status-card.ts";
 
 // A historical tool result, not a live control: old cards must never imply they can resume a run.
-const snapshotCard: ToolCard = {
+export const snapshotCard: ToolCard = {
   hasResult: (call) => !!readStatusCard(call.output),
   result: ({ call }) => {
     const state = readStatusCard(call.output);

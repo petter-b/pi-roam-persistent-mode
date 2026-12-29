@@ -155,3 +155,16 @@ test("multiline start honors explicit budgets and rejects invalid ones", () => {
     });
   }
 });
+
+test("an explicit start preserves the verb and stop with trailing words remains a legacy objective", () => {
+  for (const [text, objective] of [
+    ["!persist start start the server", "start the server"],
+    ["!persist stop now", "stop now"],
+  ])
+    assert.deepEqual(parsePersistentCommand(text), {
+      action: "start",
+      objective,
+      maxRounds: 5,
+      minutes: 30,
+    });
+});

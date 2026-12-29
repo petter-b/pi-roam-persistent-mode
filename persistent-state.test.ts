@@ -457,3 +457,97 @@ test("settling without a persistent run leaves the document empty", () => {
   );
   assert.deepEqual(s, {});
 });
+
+test("legacy report checkpoints stay read-only regardless of saved wording", () => {
+  const s = fresh();
+  request(s);
+  s.notice = "untrusted wording";
+  const prompt = request(s);
+  assert.match(prompt ?? "", /status only/);
+  assert.doesNotMatch(prompt ?? "", /untrusted wording/);
+  assert.match(
+    executeAction(s, {
+      boot: "boot1",
+      input: 1,
+      action: "finish",
+      note: "not allowed",
+    }),
+    /No active/,
+  );
+  assert.equal(s.run?.status, "active");
+});
+
+test("redundant resume reports active state without consuming work or resetting guardrails", () => {
+  const s = fresh();
+  request(s);
+  settle(s, 1, "ERROR: failed", 1);
+  const checkpoint = structuredClone(s.run);
+  assert.match(request(s, 2, 2, "!persist resume") ?? "", /already active/i);
+  assert.match(settle(s, 2, "STOP: report only", 3) ?? "", /Round 2\/3/);
+  assert.deepEqual(s.run, checkpoint);
+});
+
+for (const [marker, status] of [
+  ["DONE:", "paused"],
+  ["PAUSE:", "paused"],
+  ["STOP:", "stopped"],
+] as const)
+  test(`bare ${marker} leaves the run ${status}`, () => {
+    const s = fresh();
+    request(s);
+    assert.equal(settle(s, 1, marker, 1), undefined);
+    assert.equal(s.run?.status, status);
+    assert.equal(s.run?.note, "Missing evidence or reason.");
+    assert.equal(s.run?.completedRounds, 1);
+  });
+for (const [kind, answers, reason] of [
+  ["empty", ["", "  ", "\n"], "failure"],
+  ["FAILED prefix", ["FAILED: a", "failed: b", "Failed: c"], "failure"],
+  ["whitespace", ["x y", "x\t y", "  x\n y "], "repetition"],
+  [
+    "2000-character prefix",
+    ["a", "b", "c"].map((suffix) => "x".repeat(2000) + suffix),
+    "repetition",
+  ],
+] as const)
+  test(`guardrail pauses after three answers: ${kind}`, () => {
+    const s = fresh();
+    request(s, 1, 0, "!persist [4 5] test");
+    for (const [i, text] of answers.entries()) {
+      assert.equal(s.run?.status, "active");
+      settle(s, i + 1, text, i + 1);
+    }
+    assert.equal(s.run?.pauseReason, reason);
+    assert.equal(s.run?.completedRounds, 3);
+  });
+
+test("legacy report mode fences tool and settlement callbacks before request preparation", () => {
+  const s = fresh();
+  request(s);
+  s.notice = "legacy report";
+  const before = structuredClone(s.run);
+  recordToolFailure(s, 1);
+  assert.equal(s.run?.failed, false);
+  assert.match(
+    executeAction(s, {
+      boot: "boot1",
+      input: 1,
+      action: "finish",
+      note: "unexpected",
+    }),
+    /No active/,
+  );
+  assert.match(
+    settleTurn(s, {
+      boot: "boot1",
+      input: 1,
+      task: 1,
+      now: 2,
+      text: "DONE: report",
+      stopReason: "stop",
+    }) ?? "",
+    /Round 1\/3/,
+  );
+  assert.deepEqual(s.run, before);
+  assert.equal(s.notice, undefined);
+});
