@@ -551,3 +551,42 @@ test("legacy report mode fences tool and settlement callbacks before request pre
   assert.deepEqual(s.run, before);
   assert.equal(s.notice, undefined);
 });
+
+test("expired resume preserves interruption and records the attempt, not the retry", () => {
+  const s = fresh();
+  request(s, 1, 0, "!persist [10 1] ship");
+  request(s, 2, 1, "question");
+  const paused = structuredClone(s.run);
+  for (const now of [60000, 70000]) {
+    const prompt = request(s, 3, now, "!persist resume")!;
+    assert.match(prompt, /deadline expired/);
+    assert.match(prompt, /"attemptedAt":"1970-01-01T00:01:00.000Z"/);
+    assert.match(prompt, /"remainingMs":0/);
+    assert.deepEqual(s.run, paused);
+  }
+  assert.match(request(s, 4, 80000, "!persist status")!, /deadline expired/);
+  assert.doesNotMatch(request(s, 5, 80001, "!persist new")!, /lastResume/);
+});
+
+test("resume distinguishes round cap from time and confirms success", () => {
+  const s = fresh();
+  request(s, 1, 0, "!persist [1 1] ship");
+  request(s, 2, 1, "!persist pause");
+  assert.match(request(s, 3, 2, "!persist resume")!, /"outcome":"resumed"/);
+  settle(s, 3, "PAUSE: blocked", 3);
+  const denied = request(s, 4, 4, "!persist resume")!;
+  assert.match(denied, /round limit reached/);
+  assert.match(denied, /"remainingMs":59996/);
+});
+
+test("extra bangs ask for confirmation without authorizing the embedded work", () => {
+  const s = fresh();
+  request(s);
+  const prompt = request(s, 2, 10, "!!persist [10 30] publish")!;
+  assert.match(prompt, /no persistent run started/i);
+  assert.match(prompt, /confirm/i);
+  assert.equal(s.run?.status, "paused");
+  assert.equal(s.run?.completedRounds, 0);
+  assert.equal(s.run?.objective, "ship it");
+  assert.equal(settle(s, 2, "DONE: no", 20), undefined);
+});

@@ -73,3 +73,34 @@ test("paused cards show the reason rather than the prior checkpoint", () => {
 });
 test("malformed results have no transcript card", () =>
   assert.equal(render("invalid", false), ""));
+
+test("interruption and denied resume appear separately at snapshot time", () => {
+  const html = render(
+    formatStatusSnapshot(
+      {
+        status: "paused",
+        objective: "ship",
+        round: 1,
+        maxRounds: 10,
+        started: 0,
+        deadline: 60000,
+        progress: "",
+        note: "Interrupted.",
+        completedRounds: 0,
+      },
+      70000,
+      {
+        attemptedAt: new Date(65000).toISOString(),
+        outcome: "deadline expired",
+      },
+    ),
+  );
+  assert.match(html, /Completed 0\/10/);
+  assert.match(html, /Deadline expired/);
+  assert.match(html, /Interrupted\./);
+  assert.match(
+    html,
+    /Last resume: deadline expired at 1970-01-01T00:01:05\.000Z/,
+  );
+  assert.match(html, /1970-01-01T00:01:10.000Z/);
+});

@@ -526,3 +526,38 @@ test("a malformed input with an image ahead of the person text block cannot gran
     undefined,
   );
 });
+
+test("malformed start preserves a paused run and status exposes a denied resume", async (t) => {
+  const { send, root, harness } = await session(t, [
+    reply("PAUSE: waiting"),
+    call("finish", "must not finish"),
+    reply("Please confirm."),
+    call("status"),
+    reply("No rounds left."),
+  ]);
+  const paused = await send("!persist [1 5] original");
+  assert.equal(paused?.status, "paused");
+  assert.deepEqual(await send("!!persist [10 30] other"), paused);
+  assert.deepEqual(await send("!persist resume"), paused);
+  const state = await harness.snapshot(PersistentDoc, root.id, ctx);
+  assert.equal(state?.lastResume?.outcome, "round limit reached");
+  const { items } = await root.entries({}, 64, undefined, ctx);
+  const results = items
+    .flatMap((e) => e.model ?? [])
+    .filter((m) => m.role === "toolResult");
+  assert.equal(results.length, 2);
+  assert.match(
+    JSON.stringify(results.find((m) => m.toolName === "persistent_finish")),
+    /No active persistent run/,
+  );
+  const part = results.find((m) => m.toolName === "persistent_status")!
+    .content[0];
+  assert.equal(part.type, "text");
+  const snapshot = JSON.parse(part.text);
+  assert.deepEqual(snapshot.lastResume, state.lastResume);
+  assert.equal(snapshot.completedRounds, 1);
+  assert.equal(
+    snapshot.remainingMs,
+    paused.deadline - Date.parse(snapshot.observedAt),
+  );
+});

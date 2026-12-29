@@ -168,3 +168,10 @@ test("an explicit start preserves the verb and stop with trailing words remains 
       minutes: 30,
     });
 });
+
+test("only repeated bangs before a standalone persist token are near misses", () => {
+  for (const text of ["!!persist", " !!persist resume", "!!!persist\nship"])
+    assert.deepEqual(parsePersistentCommand(text), { action: "invalid" });
+  for (const text of ["!!persistent", "Explain !!persist", "!!other"])
+    assert.equal(parsePersistentCommand(text), undefined);
+});

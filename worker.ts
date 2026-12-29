@@ -82,7 +82,16 @@ function persistentTools(boot: string) {
           throw Error("Persistent mode requires the main conversation.");
         const state = await api.snapshot(PersistentDoc, root, ctx);
         return {
-          output: [{ type: "text", text: formatStatusSnapshot(state?.run) }],
+          output: [
+            {
+              type: "text",
+              text: formatStatusSnapshot(
+                state?.run,
+                Date.now(),
+                state?.lastResume,
+              ),
+            },
+          ],
         };
       },
     }),
@@ -105,6 +114,7 @@ function persistentTools(boot: string) {
             return executeAction(s, {
               boot,
               input: await currentInput(tx),
+              now: Date.now(),
               action,
               note,
             });

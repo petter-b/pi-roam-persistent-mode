@@ -12,7 +12,24 @@ export type PauseReason =
   | "failure"
   | "repetition";
 
+/** Last resume decision for this objective, independent of the pause reason. */
+export type ResumeAttempt = {
+  attemptedAt: string;
+  outcome:
+    | "resumed"
+    | "already active"
+    | "no objective"
+    | "done"
+    | "stopped"
+    | "deadline expired"
+    | "round limit reached"
+    | "invalid round count";
+};
+
 export type StatusSnapshot = Omit<SnapshotRun, "started" | "deadline"> & {
+  observedAt?: string;
+  remainingMs?: number;
+  lastResume?: ResumeAttempt;
   started: string;
   deadline: string;
 };
@@ -30,11 +47,26 @@ export type SnapshotRun = {
   completedRounds: number;
 };
 
+function remainingBudgetMs(deadline: number, now: number) {
+  return Math.max(0, deadline - now);
+}
+
 /** Serialize a persistent run snapshot for tool output and transcript cards. */
-export function formatStatusSnapshot(run: SnapshotRun | undefined): string {
-  if (!run) return "No persistent objective.";
+export function formatStatusSnapshot(
+  run: SnapshotRun | undefined,
+  now?: number,
+  lastResume?: ResumeAttempt,
+): string {
+  if (!run)
+    return lastResume
+      ? JSON.stringify({ status: "No persistent objective.", lastResume })
+      : "No persistent objective.";
   const snapshot: StatusSnapshot = {
     status: run.status,
+    lastResume,
+    observedAt: now === undefined ? undefined : new Date(now).toISOString(),
+    remainingMs:
+      now === undefined ? undefined : remainingBudgetMs(run.deadline, now),
     objective: run.objective,
     round: run.round,
     maxRounds: run.maxRounds,
@@ -53,8 +85,17 @@ export function readStatusCard(output: string) {
   try {
     const value: unknown = JSON.parse(output);
     if (!value || typeof value !== "object") return;
-    const { status, round, maxRounds, progress, note, deadline } =
-      value as Record<string, unknown>;
+    const {
+      status,
+      round,
+      maxRounds,
+      progress,
+      note,
+      deadline,
+      completedRounds,
+      observedAt,
+      lastResume,
+    } = value as Record<string, unknown>;
     if (
       typeof status !== "string" ||
       !(STATUSES as readonly string[]).includes(status) ||
@@ -62,6 +103,13 @@ export function readStatusCard(output: string) {
       typeof maxRounds !== "number" ||
       !Number.isInteger(round) ||
       !Number.isInteger(maxRounds) ||
+      typeof completedRounds !== "number" ||
+      !Number.isInteger(completedRounds) ||
+      completedRounds < 0 ||
+      completedRounds > round ||
+      (observedAt !== undefined &&
+        (typeof observedAt !== "string" ||
+          !Number.isFinite(Date.parse(observedAt)))) ||
       round < 1 ||
       round > maxRounds ||
       maxRounds > MAX_PERSISTENT_ROUNDS ||
@@ -71,8 +119,26 @@ export function readStatusCard(output: string) {
       !Number.isFinite(Date.parse(deadline))
     )
       return;
+    const attempt = lastResume as Record<string, unknown> | undefined;
+    const resume =
+      attempt &&
+      typeof attempt.outcome === "string" &&
+      typeof attempt.attemptedAt === "string" &&
+      Number.isFinite(Date.parse(attempt.attemptedAt))
+        ? { outcome: attempt.outcome, attemptedAt: attempt.attemptedAt }
+        : undefined;
     return {
       status,
+      completedRounds,
+      observedAt,
+      resume,
+      secondsLeft:
+        observedAt === undefined
+          ? undefined
+          : Math.ceil(
+              remainingBudgetMs(Date.parse(deadline), Date.parse(observedAt)) /
+                1000,
+            ),
       round,
       maxRounds,
       deadline,

@@ -29,6 +29,7 @@ export function parsePersistentCommand(
   text: string,
 ): PersistentCommand | undefined {
   const trimmed = text.trim();
+  if (/^!{2,}persist(?:\s|$)/.test(trimmed)) return { action: "invalid" };
   if (!/^!persist(?:\s|$)/.test(trimmed)) return undefined;
   if (trimmed === "!persist") return { action: "invalid" };
 
