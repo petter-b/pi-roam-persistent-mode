@@ -16,7 +16,22 @@ export type PersistentRun = SnapshotRun & {
   failures: number;
   failed: boolean;
 };
+const invalidCommandNotice =
+  "No persistent run started. Do not execute the request. Ask the person to confirm by resending a corrected command.";
+const commandAdvice = {
+  usage: invalidCommandNotice,
+  extraBangs:
+    invalidCommandNotice +
+    " Use one ! before persist, for example !persist status.",
+  invalidBudget:
+    invalidCommandNotice +
+    " Invalid budget. Usage: !persist [4 15] objective. Use whole numbers: 1–50 rounds and 1–180 minutes separated by one space.",
+  missingObjective:
+    invalidCommandNotice +
+    " Missing objective. Usage: !persist objective. Add the task after the command or budget.",
+} as const;
 const reportPrompts = {
+  ...commandAdvice,
   alreadyActive:
     "Report that the objective is already active. Do not resume or reset it.",
   status: "Report persistent mode status only.",
@@ -24,8 +39,6 @@ const reportPrompts = {
     "Budget exhausted. Report the resume denial and suggest a fresh !persist command.",
   expired: "Report that the budget expired.",
   restart: "Worker restarted. Report the pause; do not resume.",
-  usage:
-    "No persistent run started. Ask the person to confirm by resending with one ! and valid syntax. Do not execute the request. Usage: !persist [rounds minutes] objective, or status, pause, resume, stop.",
 } as const;
 
 /** A single conversation's checkpoint. IDs come from Durable, never model arguments. */
@@ -67,8 +80,14 @@ function ownsPersistentInput(
 
 function formatPrompt(s: PersistentState, now: number): string | undefined {
   const snapshot = formatStatusSnapshot(s.run, now, s.lastResume);
-  if (s.report)
-    return `${reportPrompts[s.report]} Do not work on the objective. Report completedRounds out of maxRounds separately from time until deadline. Include the last resume outcome and timestamp if present. ${snapshot}`;
+  if (s.report) {
+    const notice = reportPrompts[s.report];
+    if (s.report in commandAdvice) return notice;
+    const budget = s.run
+      ? "Report completedRounds out of maxRounds separately from time until deadline."
+      : "";
+    return `${notice} Do not work on the objective. ${budget} Include the last resume outcome and timestamp if present. ${snapshot}`;
+  }
   if (s.run?.status !== "active") return;
   return `Persistent mode: ${snapshot}\nMake concrete progress. Use persistent_progress for checkpoints, persistent_finish with evidence when verified, persistent_pause if blocked, or persistent_stop if unsafe. A normal final answer automatically starts another round while budget remains. End with DONE: evidence, PAUSE: reason or STOP: reason if tools are unavailable.`;
 }
@@ -165,7 +184,7 @@ function applyInput(
         : "Interrupted by new input.",
     );
   }
-  if (command?.action === "invalid") s.report = "usage";
+  if (command?.action === "invalid") s.report = command.reason;
   else if (
     command &&
     !s.report &&

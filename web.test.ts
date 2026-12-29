@@ -104,3 +104,45 @@ test("interruption and denied resume appear separately at snapshot time", () => 
   );
   assert.match(html, /1970-01-01T00:01:10.000Z/);
 });
+
+test("resume without an objective shows the attempt and no invented budget", () => {
+  const html = render(
+    formatStatusSnapshot(undefined, 100, {
+      outcome: "no objective",
+      attemptedAt: new Date(42).toISOString(),
+    }),
+  );
+  assert.match(html, /No persistent objective/);
+  assert.match(html, /Last resume: no objective at 1970-01-01T00:00:00\.042Z/);
+  assert.doesNotMatch(html, /Round|Completed|deadline/i);
+  assert.equal(
+    render(
+      formatStatusSnapshot(undefined, 100, {
+        outcome: "no objective",
+        attemptedAt: "bad",
+      }),
+      false,
+    ),
+    "",
+  );
+});
+
+test("positive time left uses the observation clock and rounds up partial seconds", () => {
+  const html = render(
+    formatStatusSnapshot(
+      {
+        status: "active",
+        objective: "ship",
+        round: 1,
+        maxRounds: 2,
+        started: 0,
+        deadline: 120000,
+        progress: "",
+        note: "",
+        completedRounds: 0,
+      },
+      59500,
+    ),
+  );
+  assert.match(html, /1m 1s until deadline as of 1970-01-01T00:00:59\.500Z/);
+});

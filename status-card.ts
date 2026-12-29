@@ -96,6 +96,19 @@ export function readStatusCard(output: string) {
       observedAt,
       lastResume,
     } = value as Record<string, unknown>;
+    const attempt = lastResume as Record<string, unknown> | undefined;
+    const resume =
+      attempt &&
+      typeof attempt.outcome === "string" &&
+      typeof attempt.attemptedAt === "string" &&
+      Number.isFinite(Date.parse(attempt.attemptedAt))
+        ? { outcome: attempt.outcome, attemptedAt: attempt.attemptedAt }
+        : undefined;
+    if (
+      status === "No persistent objective." &&
+      resume?.outcome === "no objective"
+    )
+      return { kind: "empty" as const, status, resume };
     if (
       typeof status !== "string" ||
       !(STATUSES as readonly string[]).includes(status) ||
@@ -119,15 +132,8 @@ export function readStatusCard(output: string) {
       !Number.isFinite(Date.parse(deadline))
     )
       return;
-    const attempt = lastResume as Record<string, unknown> | undefined;
-    const resume =
-      attempt &&
-      typeof attempt.outcome === "string" &&
-      typeof attempt.attemptedAt === "string" &&
-      Number.isFinite(Date.parse(attempt.attemptedAt))
-        ? { outcome: attempt.outcome, attemptedAt: attempt.attemptedAt }
-        : undefined;
     return {
+      kind: "run" as const,
       status,
       completedRounds,
       observedAt,
