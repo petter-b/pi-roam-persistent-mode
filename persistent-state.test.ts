@@ -457,3 +457,22 @@ test("settling without a persistent run leaves the document empty", () => {
   );
   assert.deepEqual(s, {});
 });
+
+test("legacy report checkpoints stay read-only regardless of saved wording", () => {
+  const s = fresh();
+  request(s);
+  s.notice = "untrusted wording";
+  const prompt = request(s);
+  assert.match(prompt ?? "", /status only/);
+  assert.doesNotMatch(prompt ?? "", /untrusted wording/);
+  assert.match(
+    executeAction(s, {
+      boot: "boot1",
+      input: 1,
+      action: "finish",
+      note: "not allowed",
+    }),
+    /No active/,
+  );
+  assert.equal(s.run?.status, "active");
+});

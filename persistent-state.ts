@@ -8,17 +8,33 @@ import {
 export const MAX_PERSISTENT_NOTE_LENGTH = 4000;
 export type PersistentRun = SnapshotRun & {
   roundStarted?: boolean;
+  /** Normalized prefix of the previous work answer, not the full transcript. */
   previous: string;
   repetitions: number;
+  /** Consecutive failed rounds; failed records tool errors in the current round. */
   failures: number;
   failed: boolean;
 };
+const reportPrompts = {
+  status: "Report persistent mode status only.",
+  budget: "Budget exhausted. Start a new objective.",
+  expired: "Report that the budget expired.",
+  restart: "Worker restarted. Report the pause; do not resume.",
+  usage:
+    "Usage: !persist [rounds minutes] objective, or status, pause, resume, stop.",
+} as const;
+
 /** A single conversation's checkpoint. IDs come from Durable, never model arguments. */
 export type PersistentState = {
+  /** Latest placed input entry ID, not a submission ID. */
   input?: number;
   boot?: string;
+  /** Current generation task and last settled generation task (retry fence). */
   task?: number;
   settled?: number;
+  /** Present only on a report-only turn. Prompt wording never authorizes work. */
+  report?: keyof typeof reportPrompts;
+  /** Older development checkpoints stored the rendered prompt. */
   notice?: string;
   run?: PersistentRun;
 };
@@ -31,9 +47,18 @@ function isBudgetExhausted(run: PersistentRun, now: number) {
   );
 }
 
+function ownsPersistentInput(
+  s: PersistentState,
+  req: { boot: string; input: number | undefined },
+) {
+  return (
+    req.input !== undefined && s.input === req.input && s.boot === req.boot
+  );
+}
+
 function formatPrompt(s: PersistentState): string | undefined {
-  if (s.notice)
-    return `${s.notice} Do not work on the objective. ${formatStatusSnapshot(s.run)}`;
+  if (s.report)
+    return `${reportPrompts[s.report]} Do not work on the objective. ${formatStatusSnapshot(s.run)}`;
   if (s.run?.status !== "active") return;
   return `Persistent mode: ${formatStatusSnapshot(s.run)}\nMake concrete progress. Use persistent_progress for checkpoints, persistent_finish with evidence when verified, persistent_pause if blocked, or persistent_stop if unsafe. A normal final answer automatically starts another round while budget remains. End with DONE: evidence, PAUSE: reason or STOP: reason if tools are unavailable.`;
 }
@@ -45,6 +70,10 @@ function pauseRun(s: PersistentState, reason: PauseReason, note: string) {
   run.status = "paused";
   run.pauseReason = reason;
   run.note = note;
+}
+
+function pauseForBudget(s: PersistentState) {
+  pauseRun(s, "budget", "budget exhausted");
 }
 
 /** Only pass text extracted from a direct person's own input, not chat or mention data. */
@@ -61,7 +90,7 @@ function applyInput(
   }
   if (s.input !== undefined && input <= s.input) return;
   s.input = input;
-  delete s.notice;
+  delete s.report;
   const command = text === undefined ? undefined : parsePersistentCommand(text);
   const run = s.run;
   if (command?.action === "start") {
@@ -92,8 +121,7 @@ function applyInput(
     run.status = "stopped";
     run.note = "Stopped by user.";
   } else if (command?.action === "resume" && run?.status === "paused") {
-    if (isBudgetExhausted(run, now))
-      s.notice = "Budget exhausted. Start a new objective.";
+    if (isBudgetExhausted(run, now)) s.report = "budget";
     else {
       run.status = "active";
       run.round = run.completedRounds + 1;
@@ -113,15 +141,13 @@ function applyInput(
         : "Interrupted by new input.",
     );
   }
-  if (command?.action === "invalid")
-    s.notice =
-      "Usage: !persist [rounds minutes] objective, or status, pause, resume, stop.";
+  if (command?.action === "invalid") s.report = "usage";
   else if (
     command &&
-    !s.notice &&
+    !s.report &&
     (run?.status !== "active" || command.action === "status")
   )
-    s.notice = "Report persistent mode status only.";
+    s.report = "status";
 }
 
 /** A post-tool generation belongs to the same round even if its task ID changes. */
@@ -131,9 +157,9 @@ function beginRequest(s: PersistentState, task: number, now: number) {
   s.task = task;
   if (run.roundStarted) return;
   if (now >= run.deadline) {
-    pauseRun(s, "budget", "budget exhausted");
-    s.notice = "Report that the budget expired.";
-  } else if (!s.notice) run.roundStarted = true;
+    pauseForBudget(s);
+    s.report = "expired";
+  } else if (!s.report) run.roundStarted = true;
 }
 
 /** Agent actions can narrow authority, never start or resume. */
@@ -165,12 +191,15 @@ export function prepareRequest(
     now: number;
   },
 ): string | undefined {
+  if (s.notice !== undefined) {
+    s.report = "status";
+    delete s.notice;
+  }
   const previous = s.input;
   const restarted = s.boot !== req.boot && s.run?.status === "active";
   if (previous !== req.input || s.boot !== req.boot)
     applyInput(s, req.input, req.boot, req.text, req.now);
-  if (restarted && previous === req.input)
-    s.notice = "Worker restarted. Report the pause; do not resume.";
+  if (restarted && previous === req.input) s.report = "restart";
   beginRequest(s, req.task, req.now);
   return formatPrompt(s);
 }
@@ -185,19 +214,14 @@ export function executeAction(
     note: string;
   },
 ): string {
-  if (
-    s.notice ||
-    s.boot !== req.boot ||
-    s.run?.status !== "active" ||
-    s.input !== req.input
-  )
+  if (s.report || s.run?.status !== "active" || !ownsPersistentInput(s, req))
     return "No active persistent run for this input.";
   applyAction(s, req.action, req.note);
   return formatStatusSnapshot(s.run);
 }
 
 export function recordToolFailure(s: PersistentState, task: number) {
-  if (!s.notice && s.run?.status === "active" && s.task === task)
+  if (!s.report && s.run?.status === "active" && s.task === task)
     s.run.failed = true;
 }
 
@@ -219,10 +243,9 @@ export function settleTurn(
 ): string | undefined {
   const run = s.run;
   if (
-    s.boot !== req.boot ||
     s.task !== req.task ||
     run?.status !== "active" ||
-    s.input !== req.input
+    !ownsPersistentInput(s, req)
   )
     return;
   if (req.stopReason !== "stop") {
@@ -233,10 +256,10 @@ export function settleTurn(
   if (s.settled === req.task) return continuationPrompt(run);
   s.settled = req.task;
   // Only a status request can carry a notice while still active.
-  if (s.notice) {
-    delete s.notice;
+  if (s.report) {
+    delete s.report;
     if (req.now >= run.deadline) {
-      pauseRun(s, "budget", "budget exhausted");
+      pauseForBudget(s);
       return;
     }
     return continuationPrompt(run);
@@ -275,7 +298,7 @@ export function settleTurn(
     return;
   }
   if (isBudgetExhausted(run, req.now)) {
-    pauseRun(s, "budget", "budget exhausted");
+    pauseForBudget(s);
     return;
   }
   run.round++;
