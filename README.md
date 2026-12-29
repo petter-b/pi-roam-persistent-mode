@@ -17,15 +17,16 @@ Use Node 26.15.1 or newer, Git, tar and the Pi Roam CLI (tested with 1.12.0). Ru
 This test starts a separate server on localhost. Export the committed files first: Pi Roam refuses to install a working directory that contains its bundled plugins under `node_modules`.
 
 ```sh
+test_dir=$(mktemp -d) && (
 set -eo pipefail
 pi-roam --version
-test_dir=$(mktemp -d)
 printf 'Test directory: %s\n' "$test_dir"
 mkdir "$test_dir/source"
 git archive HEAD | tar -x -C "$test_dir/source"
 pi-roam start --dir "$test_dir" --host 127.0.0.1 --port 0
 pi-roam plugin install "$test_dir/source" --dir "$test_dir" --yes
 pi-roam plugin list --dir "$test_dir"
+)
 ```
 
 Check that `homelab.persistent` is `on` at version `0.2.0`. Keep the exported source in place while testing. When finished, run `pi-roam stop --dir "$test_dir"` in the same shell. Once the server stops successfully, delete only the temporary directory printed above, including the exported source and disposable server data. If a command fails, use the printed path to stop the server before cleanup.

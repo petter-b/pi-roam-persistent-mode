@@ -520,3 +520,34 @@ for (const [kind, answers, reason] of [
     assert.equal(s.run?.pauseReason, reason);
     assert.equal(s.run?.completedRounds, 3);
   });
+
+test("legacy report mode fences tool and settlement callbacks before request preparation", () => {
+  const s = fresh();
+  request(s);
+  s.notice = "legacy report";
+  const before = structuredClone(s.run);
+  recordToolFailure(s, 1);
+  assert.equal(s.run?.failed, false);
+  assert.match(
+    executeAction(s, {
+      boot: "boot1",
+      input: 1,
+      action: "finish",
+      note: "unexpected",
+    }),
+    /No active/,
+  );
+  assert.match(
+    settleTurn(s, {
+      boot: "boot1",
+      input: 1,
+      task: 1,
+      now: 2,
+      text: "DONE: report",
+      stopReason: "stop",
+    }) ?? "",
+    /Round 1\/3/,
+  );
+  assert.deepEqual(s.run, before);
+  assert.equal(s.notice, undefined);
+});

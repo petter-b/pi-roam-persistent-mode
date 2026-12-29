@@ -41,6 +41,11 @@ export type PersistentState = {
   run?: PersistentRun;
 };
 
+// A recovered tool or yield callback can precede prepareRequest's migration.
+function isReportTurn(s: PersistentState) {
+  return s.report !== undefined || s.notice !== undefined;
+}
+
 function isBudgetExhausted(run: PersistentRun, now: number) {
   return (
     now >= run.deadline ||
@@ -218,14 +223,18 @@ export function executeAction(
     note: string;
   },
 ): string {
-  if (s.report || s.run?.status !== "active" || !ownsPersistentInput(s, req))
+  if (
+    isReportTurn(s) ||
+    s.run?.status !== "active" ||
+    !ownsPersistentInput(s, req)
+  )
     return "No active persistent run for this input.";
   applyAction(s, req.action, req.note);
   return formatStatusSnapshot(s.run);
 }
 
 export function recordToolFailure(s: PersistentState, task: number) {
-  if (!s.report && s.run?.status === "active" && s.task === task)
+  if (!isReportTurn(s) && s.run?.status === "active" && s.task === task)
     s.run.failed = true;
 }
 
@@ -260,7 +269,8 @@ export function settleTurn(
   if (s.settled === req.task) return continuationPrompt(run);
   s.settled = req.task;
   // A status or redundant resume report leaves the pending work round untouched.
-  if (s.report) {
+  if (isReportTurn(s)) {
+    delete s.notice;
     delete s.report;
     if (req.now >= run.deadline) {
       pauseForBudget(s);

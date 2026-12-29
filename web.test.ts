@@ -53,5 +53,23 @@ test("transcript card renders round, deadline and escaped progress", () => {
   assert.match(html, /1970-01-01T00:01:00.000Z/);
   assert.match(html, /&lt;testing&gt;/);
 });
+test("paused cards show the reason rather than the prior checkpoint", () => {
+  const html = render(
+    formatStatusSnapshot({
+      status: "paused",
+      objective: "ship",
+      round: 1,
+      maxRounds: 2,
+      started: 0,
+      deadline: 60000,
+      progress: "checkpoint",
+      note: "need approval",
+      completedRounds: 1,
+    }),
+  );
+  assert.match(html, /Persistent mode · paused/);
+  assert.match(html, /need approval/);
+  assert.doesNotMatch(html, /checkpoint/);
+});
 test("malformed results have no transcript card", () =>
   assert.equal(render("invalid", false), ""));

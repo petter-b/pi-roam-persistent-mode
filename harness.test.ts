@@ -494,6 +494,7 @@ test(
         "done",
       );
       const result = await latestToolResult(fork);
+      assert.match(JSON.stringify(result?.content), /main conversation/);
       assert.ok(result?.role === "toolResult" && result.isError);
       assert.deepEqual(
         (await harness.snapshot(PersistentDoc, root.id, ctx))?.run,
@@ -505,7 +506,7 @@ test(
     }
   },
 );
-test("a malformed input without a person text block cannot grant authority", async (t) => {
+test("a malformed input with an image ahead of the person text block cannot grant authority", async (t) => {
   const { root, harness } = await session(t, [reply("DONE: no work")]);
   const draft = inputDraft(person, "!persist hidden", []);
   const malformed = {
