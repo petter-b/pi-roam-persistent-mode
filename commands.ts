@@ -1,4 +1,5 @@
-import { start } from "./rounds.ts";
+export const MAX_PERSISTENT_ROUNDS = 50;
+export const MAX_PERSISTENT_MINUTES = 180;
 
 export type PersistentCommand =
   | { action: "start"; objective: string; maxRounds: number; minutes: number }
@@ -40,14 +41,20 @@ export function parsePersistentCommand(
 
   const parsed = parseBudgetAndObjective(body);
   if (!parsed) return { action: "invalid" };
-  try {
-    start(parsed.objective, parsed.maxRounds, parsed.minutes, 0);
-  } catch {
+  const objective = parsed.objective.trim();
+  if (
+    !objective ||
+    !Number.isInteger(parsed.maxRounds) ||
+    parsed.maxRounds < 1 ||
+    parsed.maxRounds > MAX_PERSISTENT_ROUNDS ||
+    !Number.isInteger(parsed.minutes) ||
+    parsed.minutes < 1 ||
+    parsed.minutes > MAX_PERSISTENT_MINUTES
+  )
     return { action: "invalid" };
-  }
   return {
     action: "start",
-    objective: parsed.objective.trim(),
+    objective,
     maxRounds: parsed.maxRounds,
     minutes: parsed.minutes,
   };
