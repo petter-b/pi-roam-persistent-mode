@@ -486,3 +486,37 @@ test("redundant resume reports active state without consuming work or resetting 
   assert.match(settle(s, 2, "STOP: report only", 3) ?? "", /Round 2\/3/);
   assert.deepEqual(s.run, checkpoint);
 });
+
+for (const [marker, status] of [
+  ["DONE:", "paused"],
+  ["PAUSE:", "paused"],
+  ["STOP:", "stopped"],
+] as const)
+  test(`bare ${marker} leaves the run ${status}`, () => {
+    const s = fresh();
+    request(s);
+    assert.equal(settle(s, 1, marker, 1), undefined);
+    assert.equal(s.run?.status, status);
+    assert.equal(s.run?.note, "Missing evidence or reason.");
+    assert.equal(s.run?.completedRounds, 1);
+  });
+for (const [kind, answers, reason] of [
+  ["empty", ["", "  ", "\n"], "failure"],
+  ["FAILED prefix", ["FAILED: a", "failed: b", "Failed: c"], "failure"],
+  ["whitespace", ["x y", "x\t y", "  x\n y "], "repetition"],
+  [
+    "2000-character prefix",
+    ["a", "b", "c"].map((suffix) => "x".repeat(2000) + suffix),
+    "repetition",
+  ],
+] as const)
+  test(`guardrail pauses after three answers: ${kind}`, () => {
+    const s = fresh();
+    request(s, 1, 0, "!persist [4 5] test");
+    for (const [i, text] of answers.entries()) {
+      assert.equal(s.run?.status, "active");
+      settle(s, i + 1, text, i + 1);
+    }
+    assert.equal(s.run?.pauseReason, reason);
+    assert.equal(s.run?.completedRounds, 3);
+  });

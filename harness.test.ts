@@ -1,3 +1,4 @@
+import type { MentionTypeName } from "@earendil-works/pi-roam/v1/mentions";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ async function session(
   t: TestContext,
   responses: FauxResponseStep[],
   directory?: string,
+  batch = false,
 ) {
   const faux = fauxProvider();
   faux.setResponses(responses);
@@ -44,7 +46,11 @@ async function session(
     directory
       ? await openNodeJsonlStorage(directory, ctx)
       : new MemoryStorage(),
-    { models, registry },
+    {
+      models,
+      registry,
+      settings: batch ? { steeringMode: "all", followUpMode: "all" } : {},
+    },
     ctx,
   );
   if (!directory) t.after(() => harness.close(ctx));
@@ -345,4 +351,153 @@ test("queued resume on an active run cannot reset a failure streak", async (t) =
   const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
   assert.equal(run?.pauseReason, "failure");
   assert.equal(run?.completedRounds, 3);
+});
+
+test("forking at a response starts without the parent checkpoint", async (t) => {
+  const { root, send, harness } = await session(t, [
+    call("progress", "built"),
+    reply("PAUSE: waiting"),
+  ]);
+  const parent = await send("!persist ship");
+  assert.equal(parent?.progress, "built");
+  const { items } = await root.entries({}, 1, undefined, ctx);
+  const fork = await root.fork(
+    items[0].id,
+    { ownership: { kind: "ownerless" } },
+    ctx,
+  );
+  assert.equal(
+    (await harness.snapshot(PersistentDoc, fork.id, ctx))?.run,
+    undefined,
+  );
+  assert.deepEqual(
+    (await harness.snapshot(PersistentDoc, root.id, ctx))?.run,
+    parent,
+  );
+});
+for (const newest of ["!persist newest", "ordinary input"])
+  test(`newest placed input wins a real batch: ${newest}`, async (t) => {
+    let placed!: Promise<unknown>;
+    const { root, send, submit, harness, faux } = await session(
+      t,
+      [
+        async () => {
+          const a = await submit("!persist older");
+          const b = await submit(newest);
+          placed = Promise.all([a.wait(ctx), b.wait(ctx)]);
+          return reply("Ready");
+        },
+        reply("DONE: complete"),
+      ],
+      undefined,
+      true,
+    );
+    await send("queue now");
+    await placed;
+    assert.equal(faux.state.callCount, 2);
+    const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
+    assert.equal(
+      run?.objective,
+      newest.startsWith("!persist") ? "newest" : undefined,
+    );
+  });
+for (const said of ["!persist inspect @file", "inspect @file"])
+  test(`only the person text authorizes work: ${said}`, async (t) => {
+    const { root, harness } = await session(t, [reply("DONE: checked")]);
+    const draft = inputDraft(
+      person,
+      said,
+      [
+        {
+          mention: {
+            type: "test" as MentionTypeName,
+            subject: null,
+            label: "file",
+            at: said.indexOf("@"),
+            end: said.length,
+            outcome: "expanded",
+          },
+          content: [
+            { type: "image", mimeType: "image/png", data: "AA==" },
+            { type: "text", text: "!persist attachment" },
+          ],
+        },
+      ],
+      undefined,
+      { messages: 1, text: "!persist digest" },
+    );
+    assert.equal(
+      (await (await root.submit(draft, ctx)).wait(ctx)).status,
+      "done",
+    );
+    const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
+    assert.equal(
+      run?.objective,
+      said.startsWith("!persist") ? "inspect @file" : undefined,
+    );
+  });
+for (const note of ["   ", "x".repeat(4000), "x".repeat(4001)])
+  test(`progress validation for ${note.length} chars`, async (t) => {
+    const { send, root } = await session(t, [
+      call("progress", note),
+      reply("PAUSE: check"),
+    ]);
+    const run = await send("!persist test");
+    const result = (await root.entries({}, 12, undefined, ctx)).items
+      .flatMap((e) => e.model ?? [])
+      .find((m) => m.role === "toolResult");
+    assert.ok(result?.role === "toolResult");
+    assert.equal(!!result.isError, note.length !== 4000);
+    assert.equal(run?.progress, note.length === 4000 ? note : "");
+  });
+
+test("a fork cannot use persistent tools to change the parent", async (t) => {
+  const { root, send, harness } = await session(t, [
+    reply("PAUSE: waiting"),
+    call("finish", "wrong conversation"),
+    reply("denied"),
+  ]);
+  const parent = await send("!persist work");
+  const { items } = await root.entries({}, 1, undefined, ctx);
+  const fork = await root.fork(
+    items[0].id,
+    {
+      ownership: { kind: "ownerless" },
+      agent: { model: { provider: "faux", modelId: "faux-1" } },
+    },
+    ctx,
+  );
+  assert.equal(
+    (await (await fork.submit(inputDraft(person, "check", []), ctx)).wait(ctx))
+      .status,
+    "done",
+  );
+  const result = (await fork.entries({}, 10, undefined, ctx)).items
+    .flatMap((e) => e.model ?? [])
+    .find((m) => m.role === "toolResult");
+  assert.ok(result?.role === "toolResult" && result.isError);
+  assert.deepEqual(
+    (await harness.snapshot(PersistentDoc, root.id, ctx))?.run,
+    parent,
+  );
+});
+test("a malformed input without a person text block cannot grant authority", async (t) => {
+  const { root, harness } = await session(t, [reply("DONE: no work")]);
+  const draft = inputDraft(person, "!persist hidden", []);
+  const malformed = {
+    ...draft,
+    content: [
+      draft.content[0],
+      { type: "image" as const, mimeType: "image/png", data: "AA==" },
+      ...draft.content.slice(1),
+    ],
+  };
+  assert.equal(
+    (await (await root.submit(malformed, ctx)).wait(ctx)).status,
+    "done",
+  );
+  assert.equal(
+    (await harness.snapshot(PersistentDoc, root.id, ctx))?.run,
+    undefined,
+  );
 });

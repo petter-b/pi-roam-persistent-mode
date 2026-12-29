@@ -1,0 +1,56 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { registerHooks } from "node:module";
+import { readFileSync } from "node:fs";
+import { transformSync } from "esbuild";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { formatStatusSnapshot } from "./status-card.ts";
+
+// Node strips TypeScript but does not parse TSX. Transform only this facet.
+const facet = new URL("./web.tsx", import.meta.url);
+const loader = registerHooks({
+  load(url, context, next) {
+    if (url !== facet.href) return next(url, context);
+    return {
+      shortCircuit: true,
+      format: "module",
+      source: transformSync(readFileSync(facet, "utf8"), {
+        loader: "tsx",
+        jsx: "automatic",
+        format: "esm",
+      }).code,
+    };
+  },
+});
+const { snapshotCard } = await import("./web.tsx").finally(() =>
+  loader.deregister(),
+);
+function render(output: string) {
+  const Result = snapshotCard.result!;
+  const call = { output } as Parameters<
+    NonNullable<typeof snapshotCard.hasResult>
+  >[0];
+  return renderToStaticMarkup(createElement(Result, { call, inline: false }));
+}
+test("transcript card renders round, deadline and escaped progress", () => {
+  const html = render(
+    formatStatusSnapshot({
+      status: "active",
+      objective: "ship",
+      round: 2,
+      maxRounds: 4,
+      started: 0,
+      deadline: 60000,
+      progress: "<testing>",
+      note: "",
+      completedRounds: 1,
+    }),
+  );
+  assert.match(html, /Persistent mode · active/);
+  assert.match(html, /Round 2\/4/);
+  assert.match(html, /1970-01-01T00:01:00.000Z/);
+  assert.match(html, /&lt;testing&gt;/);
+});
+test("malformed results have no transcript card", () =>
+  assert.equal(render("invalid"), ""));
