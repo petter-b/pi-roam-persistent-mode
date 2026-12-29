@@ -10,7 +10,15 @@ Persistent Mode now remembers progress in each main conversation. Ask `!persist 
 
 That allows two rounds within five minutes. The deadline prevents new rounds; it does not interrupt a tool. Send `!persist stop` alone to end a run when Pi processes the message. Use Pi Roam’s **Stop** button for an immediate interruption.
 
-The agent can now save checkpoints and finish with evidence. Transcript cards show what it recorded at the time, not live status or independent verification. Three consecutive failed rounds or three matching answers in a row pause the run for review.
+The agent can now save checkpoints and finish with evidence. Three consecutive failed rounds or three matching answers in a row pause the run for review.
+
+## Recovering after an interruption
+
+If you interrupt round 1, the status card can show **0 completed rounds**. Time left is measured when the agent took the snapshot. The card is not a live countdown or independent verification.
+
+Pausing does not stop the clock. If you try `!persist resume` after the deadline, status shows when you tried and why the run could not resume, separately from the original interruption. Start a new objective if either limit has been reached.
+
+If you send `!!persist`, omit the objective or enter an invalid budget, no new run starts. The message can interrupt an active run. The plugin asks the agent to wait for you to confirm by resending a corrected command. This instruction does not block access to other tools.
 
 ## Moving from v0.1.0
 

@@ -19,6 +19,9 @@
 
 - Count model pauses against the round limit. Let an in-flight round report results after the deadline without starting another round.
 - Report status and redundant active-run resumes without spending a work round or resetting guardrails.
+- Show completed rounds separately from the current round and time left at the snapshot. An interruption preserves the unfinished round.
+- Record the latest resume attempt’s time and outcome separately from the pause reason. Distinguish an expired deadline, a spent round budget and no objective to resume.
+- Ask for confirmation through a corrected command after `!!persist`, an invalid budget or a missing objective. These messages can interrupt an active run but cannot start one. The prompt does not disable other tools.
 - Exercise native Stop, worker reload, disk recovery, fork isolation, input ordering and card rendering in tests.
 
 ## [0.1.0] - 2026-12-28
