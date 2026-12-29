@@ -1,23 +1,49 @@
+import { formatStatusSnapshot } from "./status-card.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  applyAction,
-  applyInput,
-  settleRound,
+  executeAction,
+  handleRunEnd,
+  prepareRequest,
+  recordToolFailure,
+  settleTurn,
   type PersistentState,
 } from "./persistent-state.ts";
 
 const fresh = (): PersistentState => ({});
-const start = (
+const request = (
   s: PersistentState,
-  id = 1,
+  input = 1,
   now = 0,
-  text = "!persist [3 30] ship it",
-) => applyInput(s, id, "boot1", text, now);
+  text: string | undefined = "!persist [3 30] ship it",
+  boot = "boot1",
+  task = input,
+) => prepareRequest(s, { input, boot, task, text, now });
 
-test("start: bracket budget, round 1, deadline from now", () => {
+const settle = (
+  s: PersistentState,
+  task: number,
+  text: string,
+  now: number,
+  opts: { boot?: string; input?: number; stopReason?: string } = {},
+) => {
+  const input = opts.input ?? s.input ?? 1;
+  const boot = opts.boot ?? "boot1";
+  prepareRequest(s, { input, boot, task, text: undefined, now });
+  return settleTurn(s, {
+    boot,
+    input,
+    task,
+    stopReason: opts.stopReason ?? "stop",
+    text,
+    now,
+  });
+};
+
+test("start: bracket budget, round 1, deadline from now, returns prompt", () => {
   const s = fresh();
-  start(s);
+  const prompt = request(s);
+  assert.match(prompt ?? "", /Persistent mode:/);
   assert.equal(s.run?.objective, "ship it");
   assert.equal(s.run?.status, "active");
   assert.equal(s.run?.round, 1);
@@ -28,46 +54,62 @@ test("start: bracket budget, round 1, deadline from now", () => {
 
 test("start: defaults 5 rounds / 30 minutes; invalid input starts nothing", () => {
   const s = fresh();
-  applyInput(s, 1, "boot1", "!persist ship it", 1000);
+  request(s, 1, 1000, "!persist ship it");
   assert.equal(s.run?.maxRounds, 5);
   assert.equal(s.run?.deadline, 1000 + 30 * 60_000);
   const bad = fresh();
-  applyInput(bad, 1, "boot1", "!persist [0 30] ship it", 0);
-  applyInput(bad, 2, "boot1", "!persist", 0);
+  assert.match(request(bad, 1, 0, "!persist [0 30] ship it") ?? "", /Usage:/);
+  assert.match(request(bad, 2, 0, "!persist") ?? "", /Usage:/);
   assert.equal(bad.run, undefined);
 });
 
 test("duplicate inputId with same boot is a no-op", () => {
   const s = fresh();
-  start(s, 7, 0);
+  request(s, 7, 0);
   const before = { ...s.run };
-  applyInput(s, 7, "boot1", "!persist [9 99] other", 5000);
+  request(s, 7, 5000, "!persist [9 99] other", "boot1", 7);
   assert.deepEqual({ ...s.run }, before);
 });
 
-test("same inputId with a new boot pauses (restart)", () => {
+test("same inputId with a new boot pauses and returns restart notice", () => {
   const s = fresh();
-  start(s, 7, 0);
-  applyInput(s, 7, "boot2", "!persist [3 30] ship it", 5000);
+  request(s, 7, 0);
+  const prompt = request(s, 7, 5000, "!persist [3 30] ship it", "boot2", 8);
   assert.equal(s.run?.status, "paused");
   assert.equal(s.run?.round, 1);
+  assert.match(prompt ?? "", /Worker restarted/);
 });
 
 test("undefined text is an interruption: pauses the active run", () => {
   const s = fresh();
-  start(s);
-  applyInput(s, 2, "boot1", undefined, 1000);
+  request(s);
+  prepareRequest(s, {
+    input: 2,
+    boot: "boot1",
+    task: 2,
+    text: undefined,
+    now: 1000,
+  });
   assert.equal(s.run?.status, "paused");
   assert.equal(s.run?.round, 1);
-  applyInput(fresh(), 2, "boot1", undefined, 1000); // no run: no throw
+  assert.equal(
+    prepareRequest(fresh(), {
+      input: 2,
+      boot: "boot1",
+      task: 2,
+      text: undefined,
+      now: 1000,
+    }),
+    undefined,
+  );
 });
 
 test("a new person command replaces an active run", () => {
   const s = fresh();
-  start(s, 1, 0);
-  settleRound(s, 1, "did one\nCONTINUE: next", 1000);
+  request(s, 1, 0);
+  settle(s, 1, "did one\nCONTINUE: next", 1000);
   assert.equal(s.run?.round, 2);
-  applyInput(s, 2, "boot1", "!persist [2 10] different goal", 2000);
+  request(s, 2, 2000, "!persist [2 10] different goal");
   assert.equal(s.run?.objective, "different goal");
   assert.equal(s.run?.round, 1);
   assert.equal(s.run?.maxRounds, 2);
@@ -76,11 +118,11 @@ test("a new person command replaces an active run", () => {
 
 test("pause then resume preserves round and absolute deadline", () => {
   const s = fresh();
-  start(s, 1, 0, "!persist [3 30] ship it");
-  settleRound(s, 1, "did one\nCONTINUE: next", 60_000);
-  applyInput(s, 2, "boot1", "!persist pause", 120_000);
+  request(s, 1, 0, "!persist [3 30] ship it");
+  settle(s, 1, "did one\nCONTINUE: next", 60_000);
+  request(s, 2, 120_000, "!persist pause");
   assert.equal(s.run?.status, "paused");
-  applyInput(s, 3, "boot1", "!persist resume", 240_000); // 2 min paused
+  request(s, 3, 240_000, "!persist resume");
   assert.equal(s.run?.status, "active");
   assert.equal(s.run?.round, 2);
   assert.equal(s.run?.deadline, 30 * 60_000);
@@ -88,78 +130,130 @@ test("pause then resume preserves round and absolute deadline", () => {
 
 test("resume with exhausted budget does not resume", () => {
   const s = fresh();
-  start(s, 1, 0, "!persist [3 30] ship it");
-  applyInput(s, 2, "boot1", "!persist pause", 1000);
-  applyInput(s, 3, "boot1", "!persist resume", 30 * 60_000); // at deadline
+  request(s, 1, 0, "!persist [3 30] ship it");
+  request(s, 2, 1000, "!persist pause");
+  const prompt = request(s, 3, 30 * 60_000, "!persist resume");
   assert.equal(s.run?.status, "paused");
+  assert.match(prompt ?? "", /Budget exhausted/);
 });
 
 test("stop via input is terminal; a later start replaces it", () => {
   const s = fresh();
-  start(s);
-  applyInput(s, 2, "boot1", "!persist stop", 1000);
+  request(s);
+  request(s, 2, 1000, "!persist stop");
   assert.equal(s.run?.status, "stopped");
-  applyInput(s, 3, "boot1", "!persist [1 5] fresh", 2000);
+  request(s, 3, 2000, "!persist [1 5] fresh");
   assert.equal(s.run?.status, "active");
   assert.equal(s.run?.objective, "fresh");
 });
 
-test("applyAction: progress records progress, blank note ignored", () => {
+test("executeAction: progress records progress, blank note ignored, fences boot/input/notice", () => {
   const s = fresh();
-  start(s);
-  applyAction(s, "progress", "wrote tests");
+  request(s);
+  executeAction(s, {
+    boot: "boot1",
+    input: 1,
+    action: "progress",
+    note: "wrote tests",
+  });
   assert.equal(s.run?.progress, "wrote tests");
   assert.equal(s.run?.status, "active");
-  applyAction(s, "progress", "   ");
+  executeAction(s, {
+    boot: "boot1",
+    input: 1,
+    action: "progress",
+    note: "   ",
+  });
   assert.equal(s.run?.progress, "wrote tests");
+  assert.equal(
+    executeAction(s, {
+      boot: "boot2",
+      input: 1,
+      action: "finish",
+      note: "stale boot",
+    }),
+    "No active persistent run for this input.",
+  );
+  assert.equal(s.run?.status, "active");
 });
 
-test("applyAction: finish/pause/stop set terminal or paused status", () => {
+test("executeAction: finish/pause/stop set terminal or paused status", () => {
   for (const [action, status] of [
     ["finish", "done"],
     ["pause", "paused"],
     ["stop", "stopped"],
   ] as const) {
     const s = fresh();
-    start(s);
-    applyAction(s, action, "reason");
+    request(s);
+    const out = executeAction(s, {
+      boot: "boot1",
+      input: 1,
+      action,
+      note: "reason",
+    });
     assert.equal(s.run?.status, status, action);
+    assert.equal(out, formatStatusSnapshot(s.run));
   }
 });
 
-test("applyAction is a no-op with no run or a non-active run", () => {
+test("executeAction is rejected with no run or a non-active run", () => {
   const empty = fresh();
-  applyAction(empty, "progress", "x");
-  assert.equal(empty.run, undefined);
+  assert.equal(
+    executeAction(empty, {
+      boot: "boot1",
+      input: 1,
+      action: "progress",
+      note: "x",
+    }),
+    "No active persistent run for this input.",
+  );
   for (const action of ["progress", "finish", "pause", "stop"] as const) {
     const s = fresh();
-    start(s);
-    applyAction(s, "finish", "done");
-    applyAction(s, action, "late");
+    request(s);
+    executeAction(s, { boot: "boot1", input: 1, action: "finish", note: "ok" });
+    assert.equal(
+      executeAction(s, { boot: "boot1", input: 1, action, note: "late" }),
+      "No active persistent run for this input.",
+      action,
+    );
     assert.equal(s.run?.status, "done", action);
   }
 });
 
-test("settleRound advances on CONTINUE within budget; same taskId is idempotent", () => {
+test("settleTurn advances within budget and returns continuation; same taskId is idempotent", () => {
   const s = fresh();
-  start(s);
-  settleRound(s, 1, "did one\nCONTINUE: next", 1000);
+  request(s);
+  const cont = settle(s, 1, "did one\nCONTINUE: next", 1000);
+  assert.match(cont ?? "", /Round 2\/3/);
   assert.equal(s.run?.round, 2);
-  settleRound(s, 1, "did one\nCONTINUE: next", 2000); // duplicate delivery
+  const checkpoint = structuredClone(s);
+  assert.equal(
+    settleTurn(s, {
+      boot: "boot1",
+      input: 1,
+      task: 1,
+      stopReason: "stop",
+      text: "did one",
+      now: 2000,
+    }),
+    cont,
+  );
+  assert.deepEqual(s, checkpoint);
   assert.equal(s.run?.round, 2);
-  settleRound(s, 2, "did two\nCONTINUE: next", 3000);
+  const cont2 = settle(s, 2, "did two\nCONTINUE: next", 3000);
+  assert.match(cont2 ?? "", /Round 3\/3/);
   assert.equal(s.run?.round, 3);
 });
 
-test("settleRound at round limit or deadline pauses instead of advancing", () => {
+test("settleTurn at round limit or deadline pauses instead of continuing", () => {
   const s = fresh();
-  start(s, 1, 0, "!persist [1 30] ship it");
-  settleRound(s, 1, "did it\nCONTINUE: more", 1000);
+  request(s, 1, 0, "!persist [1 30] ship it");
+  assert.equal(settle(s, 1, "did it\nCONTINUE: more", 1000), undefined);
   assert.equal(s.run?.status, "paused");
   assert.equal(s.run?.round, 1);
   const t = fresh();
-  start(t);
-  settleRound(t, 1, "did it\nCONTINUE: more", 30 * 60_000); // at deadline
+  request(t);
+  assert.equal(settle(t, 1, "did it\nCONTINUE: more", 30 * 60_000), undefined);
   assert.equal(t.run?.status, "paused");
 });
 
@@ -171,83 +265,195 @@ test("legacy terminal markers in a final answer end the run", () => {
   ];
   for (const [text, status] of cases) {
     const s = fresh();
-    start(s);
-    settleRound(s, 1, text, 1000);
+    request(s);
+    assert.equal(settle(s, 1, text, 1000), undefined);
     assert.equal(s.run?.status, status, text);
     assert.equal(s.run?.round, 1, text);
   }
-  const s = fresh(); // terminal marker wins over CONTINUE
-  start(s);
-  settleRound(s, 1, "DONE: shipped\nCONTINUE: more", 1000);
+  const s = fresh();
+  request(s);
+  settle(s, 1, "DONE: shipped\nCONTINUE: more", 1000);
   assert.equal(s.run?.status, "done");
 });
 
 test("three consecutive identical answers pause the run", () => {
   const s = fresh();
-  start(s);
-  settleRound(s, 1, "same\nCONTINUE: again", 1000);
-  settleRound(s, 2, "same\nCONTINUE: again", 2000);
+  request(s);
+  settle(s, 1, "same\nCONTINUE: again", 1000);
+  settle(s, 2, "same\nCONTINUE: again", 2000);
   assert.equal(s.run?.status, "active");
-  settleRound(s, 3, "same\nCONTINUE: again", 3000);
+  settle(s, 3, "same\nCONTINUE: again", 3000);
   assert.equal(s.run?.status, "paused");
 });
 
 test("a different answer resets the identical-answer streak", () => {
   const s = fresh();
-  start(s, 1, 0, "!persist [5 30] ship it");
-  settleRound(s, 1, "same\nCONTINUE: again", 1000);
-  settleRound(s, 2, "same\nCONTINUE: again", 2000);
-  settleRound(s, 3, "different\nCONTINUE: again", 3000);
-  settleRound(s, 4, "different\nCONTINUE: again", 4000);
+  request(s, 1, 0, "!persist [5 30] ship it");
+  settle(s, 1, "same\nCONTINUE: again", 1000);
+  settle(s, 2, "same\nCONTINUE: again", 2000);
+  settle(s, 3, "different\nCONTINUE: again", 3000);
+  settle(s, 4, "different\nCONTINUE: again", 4000);
   assert.equal(s.run?.status, "active");
 });
 
-test("settleRound is a no-op with no run or a paused run", () => {
-  const empty = fresh();
-  settleRound(empty, 1, "x\nCONTINUE: y", 1000);
-  assert.equal(empty.run, undefined);
+test("three failed rounds pause via tool errors or error prefixes", () => {
   const s = fresh();
-  start(s);
-  applyAction(s, "pause", "hold");
-  settleRound(s, 1, "x\nCONTINUE: y", 1000);
-  assert.equal(s.run?.status, "paused");
-  assert.equal(s.run?.round, 1);
-});
-
-test("three failed rounds pause even when diagnostics differ", () => {
-  const s = fresh();
-  start(s, 1, 0, "!persist [8 30] task");
-  for (let i = 1; i <= 3; i++) settleRound(s, i, `ERROR: problem ${i}`, i);
+  request(s, 1, 0, "!persist [8 30] task");
+  for (let i = 1; i <= 3; i++) settle(s, i, `ERROR: problem ${i}`, i);
   assert.equal(s.run?.status, "paused");
   assert.match(s.run!.note, /failed/);
+
+  const t = fresh();
+  request(t, 1, 0, "!persist [8 30] task");
+  for (let i = 1; i <= 3; i++) {
+    prepareRequest(t, {
+      input: 1,
+      boot: "boot1",
+      task: i,
+      text: undefined,
+      now: i,
+    });
+    recordToolFailure(t, i);
+    settleTurn(t, {
+      boot: "boot1",
+      input: 1,
+      task: i,
+      stopReason: "stop",
+      text: `try ${i}`,
+      now: i,
+    });
+  }
+  assert.equal(t.run?.status, "paused");
+  assert.equal(t.run?.pauseReason, "failure");
 });
 
 test("paused final answers consume a round, but a note cannot decide the budget", () => {
   const s = fresh();
-  start(s, 1, 0, "!persist [2 5] test");
-  settleRound(s, 1, "PAUSE: budget exhausted", 1);
-  applyInput(s, 2, "boot1", "!persist resume", 2);
+  request(s, 1, 0, "!persist [2 5] test");
+  settle(s, 1, "PAUSE: budget exhausted", 1);
+  request(s, 2, 2, "!persist resume");
   assert.equal(s.run?.status, "active");
   assert.equal(s.run?.round, 2);
   assert.equal(s.run?.note, "");
-  settleRound(s, 2, "PAUSE: waiting", 3);
-  applyInput(s, 3, "boot1", "!persist resume", 4);
+  settle(s, 2, "PAUSE: waiting", 3);
+  request(s, 3, 4, "!persist resume");
   assert.equal(s.run?.status, "paused");
 });
+
 for (const answer of ["ERROR: issue", "same"])
   test(`guardrail at cap cannot grant another round: ${answer}`, () => {
     const s = fresh();
-    start(s);
-    for (let i = 1; i <= 3; i++) settleRound(s, i, answer, i);
-    applyInput(s, 2, "boot1", "!persist resume", 4);
+    request(s);
+    for (let i = 1; i <= 3; i++) settle(s, i, answer, i);
+    request(s, 2, 4, "!persist resume");
     assert.equal(s.run?.status, "paused");
   });
 
 test("stop clears a previous pause reason", () => {
   const s = fresh();
-  start(s);
-  applyInput(s, 2, "boot1", "!persist pause", 1);
-  applyInput(s, 3, "boot1", "!persist stop", 2);
+  request(s);
+  request(s, 2, 1, "!persist pause");
+  request(s, 3, 2, "!persist stop");
   assert.equal(s.run?.status, "stopped");
   assert.equal(s.run?.pauseReason, undefined);
+});
+
+test("handleRunEnd preserves queued status/pause/resume and interrupts otherwise", () => {
+  for (const cmd of ["!persist status", "!persist pause", "!persist resume"]) {
+    const s = fresh();
+    request(s);
+    handleRunEnd(s, {
+      task: 1,
+      kind: "answered",
+      nextInput: 2,
+      nextText: cmd,
+    });
+    assert.equal(s.run?.status, "active", cmd);
+  }
+  const s = fresh();
+  request(s);
+  handleRunEnd(s, {
+    task: 1,
+    kind: "unanswered",
+    reason: "aborted",
+    nextInput: undefined,
+    nextText: undefined,
+  });
+  assert.equal(s.run?.status, "paused");
+  assert.equal(s.run?.note, "Run ended: aborted");
+});
+
+test("stale input, boot or task cannot settle a new generation", () => {
+  const s = fresh();
+  request(s);
+  const current = {
+    boot: "boot1",
+    input: 1,
+    task: 1,
+    now: 5,
+    text: "DONE: stale",
+    stopReason: "stop",
+  };
+  const before = structuredClone(s);
+  for (const stale of [
+    { input: 2 },
+    { input: undefined },
+    { boot: "other" },
+    { task: 2 },
+  ]) {
+    assert.equal(settleTurn(s, { ...current, ...stale }), undefined);
+    assert.deepEqual(s, before);
+  }
+});
+test("stale tools cannot finish a replaced objective", () => {
+  const s = fresh();
+  request(s);
+  request(s, 2, 1, "!persist new");
+  const before = structuredClone(s);
+  executeAction(s, {
+    boot: "boot1",
+    input: 1,
+    action: "finish",
+    note: "old result",
+  });
+  assert.deepEqual(s, before);
+});
+test("a non-stop generation does not authorize another round", () => {
+  const s = fresh();
+  request(s);
+  assert.equal(
+    settle(s, 1, "unfinished", 1, { stopReason: "length" }),
+    undefined,
+  );
+  assert.equal(s.run?.pauseReason, "interrupted");
+  assert.equal(s.run?.completedRounds, 0);
+});
+test("a late final answer cannot change a paused checkpoint", () => {
+  const s = fresh();
+  request(s);
+  request(s, 2, 1, "!persist pause");
+  const before = structuredClone(s);
+  assert.equal(settle(s, 2, "DONE: late", 2), undefined);
+  assert.deepEqual(s, before);
+});
+test("start refuses a nonfinite clock before granting a budget", () => {
+  const s = fresh();
+  assert.throws(() => request(s, 1, NaN), /finite/);
+  assert.equal(s.run, undefined);
+});
+
+test("settling without a persistent run leaves the document empty", () => {
+  const s = fresh();
+  assert.equal(
+    settleTurn(s, {
+      boot: "boot1",
+      input: 1,
+      task: 1,
+      stopReason: "stop",
+      text: "ordinary reply",
+      now: 1,
+    }),
+    undefined,
+  );
+  assert.deepEqual(s, {});
 });

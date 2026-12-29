@@ -134,17 +134,25 @@ test("a queued person message wins over automatic continuation", async (t) => {
   assert.equal(status?.note, "Paused by user.");
   assert.ok(faux.state.callCount <= 3);
 });
-test("agent inputs cannot start a run", async (t) => {
-  const { send, faux } = await session(t, [reply("CONTINUE: more")]);
-  assert.equal(
-    await send("!persist work", {
-      kind: "agent",
-      session: "other",
-      name: "other",
-    } as unknown as InputAuthor),
-    undefined,
+test("non-person inputs cannot start a run", async (t) => {
+  const nonPersonAuthors = [
+    { kind: "agent", session: "other", name: "other" },
+    { kind: "plugin", plugin: "test", name: "test" },
+    {
+      kind: "subagent",
+      conversation: "child",
+      name: "child",
+      outcome: "answered",
+    },
+    { kind: "conversation", conversation: "other", name: "other" },
+  ] as unknown as InputAuthor[];
+  const { send, faux } = await session(
+    t,
+    nonPersonAuthors.map(() => reply("CONTINUE: more")),
   );
-  assert.equal(faux.state.callCount, 1);
+  for (const author of nonPersonAuthors)
+    assert.equal(await send("!persist work", author), undefined);
+  assert.equal(faux.state.callCount, nonPersonAuthors.length);
 });
 
 test("a worker reload fences an in-flight objective until a fresh resume", async (t) => {

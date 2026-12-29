@@ -1,4 +1,52 @@
-import { MAX_PERSISTENT_ROUNDS } from "./rounds.ts";
+import { MAX_PERSISTENT_ROUNDS } from "./commands.ts";
+
+const STATUSES = ["active", "paused", "done", "stopped"] as const;
+export type RunStatus = (typeof STATUSES)[number];
+
+export type PauseReason =
+  | "user"
+  | "interrupted"
+  | "restart"
+  | "blocked"
+  | "budget"
+  | "failure"
+  | "repetition";
+
+export type StatusSnapshot = Omit<SnapshotRun, "started" | "deadline"> & {
+  started: string;
+  deadline: string;
+};
+
+export type SnapshotRun = {
+  status: RunStatus;
+  objective: string;
+  round: number;
+  maxRounds: number;
+  started: number;
+  deadline: number;
+  progress: string;
+  note: string;
+  pauseReason?: PauseReason;
+  completedRounds: number;
+};
+
+/** Serialize a persistent run snapshot for tool output and transcript cards. */
+export function formatStatusSnapshot(run: SnapshotRun | undefined): string {
+  if (!run) return "No persistent objective.";
+  const snapshot: StatusSnapshot = {
+    status: run.status,
+    objective: run.objective,
+    round: run.round,
+    maxRounds: run.maxRounds,
+    started: new Date(run.started).toISOString(),
+    deadline: new Date(run.deadline).toISOString(),
+    progress: run.progress,
+    note: run.note,
+    pauseReason: run.pauseReason,
+    completedRounds: run.completedRounds,
+  };
+  return JSON.stringify(snapshot);
+}
 
 /** Read a snapshot from this plugin's tool output; leave errors and old formats to Pi. */
 export function readStatusCard(output: string) {
@@ -9,7 +57,7 @@ export function readStatusCard(output: string) {
       value as Record<string, unknown>;
     if (
       typeof status !== "string" ||
-      !["active", "paused", "done", "stopped"].includes(status) ||
+      !(STATUSES as readonly string[]).includes(status) ||
       typeof round !== "number" ||
       typeof maxRounds !== "number" ||
       !Number.isInteger(round) ||

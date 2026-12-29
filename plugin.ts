@@ -9,4 +9,14 @@ export const persistentActions = [
   "pause",
   "stop",
 ] as const;
+
+export type PersistentAction = (typeof persistentActions)[number];
+
 export const persistentStatusTool = "persistent_status";
+
+export const persistentActionTools: Record<PersistentAction, string> = {
+  progress: "persistent_progress",
+  finish: "persistent_finish",
+  pause: "persistent_pause",
+  stop: "persistent_stop",
+};

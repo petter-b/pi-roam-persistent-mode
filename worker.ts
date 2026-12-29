@@ -1,3 +1,4 @@
+import { formatStatusSnapshot } from "./status-card.ts";
 import { contribute, defineFacet, obj, str } from "@earendil-works/pi-roam/v1";
 import {
   defineDoc,
@@ -22,17 +23,17 @@ import {
   SessionHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
-  applyAction,
-  beginPersistentRequest,
-  applyInput,
-  pausePersistentRun,
-  recordPersistentToolFailure,
-  settleRound,
+  executeAction,
+  MAX_PERSISTENT_NOTE_LENGTH,
+  handleRunEnd,
+  prepareRequest,
+  recordToolFailure,
+  settleTurn,
   type PersistentState,
 } from "./persistent-state.ts";
-import { parsePersistentCommand } from "./commands.ts";
 import {
   persistentActions,
+  persistentActionTools,
   persistentStatusTool,
   persistentPlugin,
 } from "./plugin.ts";
@@ -49,7 +50,7 @@ export const PersistentDoc = defineDoc<PersistentState>({
 });
 
 /** Don't parse chat digests, expanded mentions, agent messages or plugin-drawn input. */
-export function personCommand(entry: EntryRecord | undefined) {
+function personCommand(entry: EntryRecord | undefined) {
   if (entry?.kind !== INPUT_ENTRY || inputAuthor(entry)?.kind !== "person")
     return;
   const message = entry.model?.[0];
@@ -68,29 +69,6 @@ async function currentInput(tx: Tx) {
   return;
 }
 
-function summary(s: PersistentState) {
-  const r = s.run;
-  if (!r) return "No persistent objective.";
-  return JSON.stringify({
-    status: r.status,
-    objective: r.objective,
-    round: r.round,
-    maxRounds: r.maxRounds,
-    started: new Date(r.started).toISOString(),
-    deadline: new Date(r.deadline).toISOString(),
-    progress: r.progress,
-    note: r.note,
-    pauseReason: r.pauseReason,
-    completedRounds: r.completedRounds,
-  });
-}
-function prompt(s: PersistentState) {
-  if (s.notice)
-    return `${s.notice} Do not work on the objective. ${summary(s)}`;
-  if (s.run?.status !== "active") return;
-  return `Persistent mode: ${summary(s)}\nMake concrete progress. Use persistent_progress for checkpoints, persistent_finish with evidence when verified, persistent_pause if blocked, or persistent_stop if unsafe. A normal final answer automatically starts another round while budget remains. End with DONE: evidence, PAUSE: reason or STOP: reason if tools are unavailable.`;
-}
-
 function persistentTools(boot: string) {
   return [
     defineTool({
@@ -103,16 +81,20 @@ function persistentTools(boot: string) {
         if (api.conversationId !== root)
           throw Error("Persistent mode requires the main conversation.");
         const state = await api.snapshot(PersistentDoc, root, ctx);
-        return { output: [{ type: "text", text: summary(state ?? {}) }] };
+        return {
+          output: [{ type: "text", text: formatStatusSnapshot(state?.run) }],
+        };
       },
     }),
     ...persistentActions.map((action) =>
       defineTool({
-        name: `persistent_${action}`,
+        name: persistentActionTools[action],
         scope: "main",
         direct: true,
         description: `Persistent mode: ${action}. Provide a progress note, verification evidence for finish, or a reason to pause or stop.`,
-        parameters: obj({ note: str({ min: 1, max: 4000 }) }),
+        parameters: obj({
+          note: str({ min: 1, max: MAX_PERSISTENT_NOTE_LENGTH }),
+        }),
         async execute({ note }, api, ctx) {
           if (api.conversationId !== root || !note.trim())
             throw Error(
@@ -120,15 +102,12 @@ function persistentTools(boot: string) {
             );
           const text = await api.commit(async (tx) => {
             const s = await tx.doc(PersistentDoc, root);
-            if (
-              s.notice ||
-              s.boot !== boot ||
-              s.run?.status !== "active" ||
-              s.input !== (await currentInput(tx))
-            )
-              return "No active persistent run for this input.";
-            applyAction(s, action, note);
-            return summary(s);
+            return executeAction(s, {
+              boot,
+              input: await currentInput(tx),
+              action,
+              note,
+            });
           }, ctx);
           return { output: [{ type: "text", text }] };
         },
@@ -153,20 +132,16 @@ export function createPersistentExtension(
             const input = await currentInput(tx);
             if (input === undefined) return;
             const s = await tx.doc(PersistentDoc, root);
-            const previous = s.input;
-            const restarted = s.boot !== boot && s.run?.status === "active";
-            if (previous !== input || s.boot !== boot)
-              applyInput(
-                s,
-                input,
-                boot,
-                personCommand(await tx.entry(input)),
-                api.now(),
-              );
-            if (restarted && previous === input)
-              s.notice = "Worker restarted. Report the pause; do not resume.";
-            beginPersistentRequest(s, api.taskId, api.now());
-            return prompt(s);
+            return prepareRequest(s, {
+              input,
+              boot,
+              task: api.taskId,
+              text:
+                s.input === input
+                  ? undefined
+                  : personCommand(await tx.entry(input)),
+              now: api.now(),
+            });
           }, ctx);
           if (content)
             return {
@@ -184,7 +159,7 @@ export function createPersistentExtension(
             if (m?.role === "toolResult" && m.isError) {
               await getHarness()?.commit(async (tx) => {
                 const s = await tx.doc(PersistentDoc, root);
-                recordPersistentToolFailure(s, api.taskId);
+                recordToolFailure(s, api.taskId);
               }, ctx);
               break;
             }
@@ -200,21 +175,15 @@ export function createPersistentExtension(
             .trim();
           const next = await getHarness()?.commit(async (tx) => {
             const s = await tx.doc(PersistentDoc, root);
-            if (
-              s.boot !== boot ||
-              s.task !== api.taskId ||
-              s.run?.status !== "active" ||
-              s.input !== (await currentInput(tx))
-            )
-              return;
-            if (answer.stopReason !== "stop") {
-              pausePersistentRun(s, "interrupted", "Interrupted.");
-              return;
-            }
-            settleRound(s, api.taskId, text, api.now());
-            if (s.run.status === "active")
-              return `<persistent_round>\nRound ${s.run.round}/${s.run.maxRounds}. Continue the objective.\n</persistent_round>`;
-            return;
+            if (s.run?.status !== "active") return;
+            return settleTurn(s, {
+              boot,
+              input: await currentInput(tx),
+              task: api.taskId,
+              stopReason: answer.stopReason,
+              text,
+              now: api.now(),
+            });
           }, ctx);
           if (next) return { kind: "continue", continue: next };
           return;
@@ -223,36 +192,27 @@ export function createPersistentExtension(
           if (api.conversationId !== root) return;
           await getHarness()?.commit(async (tx) => {
             const s = await tx.doc(PersistentDoc, root);
-            if (s.task !== end.taskId || s.run?.status !== "active") return;
-            // Durable places queued input instead of taking our requested continuation.
-            if (end.kind !== "unanswered") {
-              const next = await currentInput(tx);
-              if (next !== undefined && next !== s.input) {
-                const text = personCommand(await tx.entry(next));
-                // Let the placed command own the transition. A synthetic pause
-                // would mask a user pause or let resume reset active guardrails.
-                const action = text && parsePersistentCommand(text)?.action;
-                if (
-                  action === "status" ||
-                  action === "pause" ||
-                  action === "resume"
-                )
-                  return;
-              }
-            }
-            pausePersistentRun(
-              s,
-              "interrupted",
-              end.kind === "unanswered"
-                ? `Run ended: ${end.reason}`
-                : "Continuation interrupted.",
-            );
+            if (s.run?.status !== "active" || s.task !== end.taskId) return;
+            const nextInput =
+              end.kind !== "unanswered" ? await currentInput(tx) : undefined;
+            const nextText =
+              nextInput !== undefined && nextInput !== s.input
+                ? personCommand(await tx.entry(nextInput))
+                : undefined;
+            handleRunEnd(s, {
+              task: end.taskId,
+              kind: end.kind,
+              reason: end.kind === "unanswered" ? end.reason : undefined,
+              nextInput,
+              nextText,
+            });
           }, ctx);
         },
       }),
     ],
   });
 }
+
 export default defineFacet((host) => {
   contribute(host, persistentPlugin.id("worker"), (self) => {
     const harness = self.registry(SessionHarness);
