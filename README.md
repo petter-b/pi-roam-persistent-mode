@@ -48,6 +48,10 @@ Use `!persist stop` on its own. For compatibility, `!persist stop now` starts a 
 
 Commands are chat messages, not shell commands. They take effect when Pi processes the input and may use a model request. Use **Pi Roam’s Stop button** to interrupt ongoing work immediately. Queued input takes precedence over another automatic round. A queued `!persist status` reports the snapshot without spending a round. Sending `!persist resume` while already active also requests a report only. It does not reset failure or repetition counts. If a round was pending, it can still proceed within the original budget. Status never resumes a paused run. Unrelated input, including a subagent report, can pause a run. Check status and resume explicitly. Pausing does not stop the clock.
 
+Status snapshots show completed rounds separately from the round number. An interruption in round 1 can leave 0 completed. Time left is measured when the snapshot was taken, not when you read the card. The latest resume attempt has its own timestamp and outcome, separate from the pause reason. A new objective clears that history.
+
+If you type `!!persist` instead of `!persist`, the plugin asks the agent to request a corrected command rather than act on the message. Like an invalid budget, this can interrupt active work. This instruction does not disable unrelated tools.
+
 ## How rounds end
 
 A model pause (tool or `PAUSE:` line) consumes its round, as does a final answer that triggers a failure or repetition guard. A human interruption before a final answer preserves the unfinished round. A tool that runs past the deadline can still report its result in that round.

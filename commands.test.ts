@@ -68,18 +68,25 @@ test("non-commands return undefined", () => {
 });
 
 test("invalid: empty objective", () => {
-  assert.deepEqual(parsePersistentCommand("!persist"), { action: "invalid" });
+  assert.deepEqual(parsePersistentCommand("!persist"), {
+    action: "invalid",
+    reason: "missingObjective",
+  });
   assert.deepEqual(parsePersistentCommand("!persist   "), {
     action: "invalid",
+    reason: "missingObjective",
   });
   assert.deepEqual(parsePersistentCommand("!persist start"), {
     action: "invalid",
+    reason: "missingObjective",
   });
   assert.deepEqual(parsePersistentCommand("!persist [4 15]"), {
     action: "invalid",
+    reason: "missingObjective",
   });
   assert.deepEqual(parsePersistentCommand("!persist [4 15]   "), {
     action: "invalid",
+    reason: "missingObjective",
   });
 });
 
@@ -97,7 +104,7 @@ test("invalid: malformed budgets", () => {
   ])
     assert.deepEqual(
       parsePersistentCommand(input),
-      { action: "invalid" },
+      { action: "invalid", reason: "invalidBudget" },
       input,
     );
 });
@@ -118,7 +125,7 @@ test("invalid: non-integer or out-of-range budgets", () => {
   ])
     assert.deepEqual(
       parsePersistentCommand(input),
-      { action: "invalid" },
+      { action: "invalid", reason: "invalidBudget" },
       input,
     );
 });
@@ -152,6 +159,7 @@ test("multiline start honors explicit budgets and rejects invalid ones", () => {
     });
     assert.deepEqual(parsePersistentCommand(prefix + "[0 1] ship"), {
       action: "invalid",
+      reason: "invalidBudget",
     });
   }
 });
@@ -167,4 +175,14 @@ test("an explicit start preserves the verb and stop with trailing words remains 
       maxRounds: 5,
       minutes: 30,
     });
+});
+
+test("only repeated bangs before a standalone persist token are near misses", () => {
+  for (const text of ["!!persist", " !!persist resume", "!!!persist\nship"])
+    assert.deepEqual(parsePersistentCommand(text), {
+      action: "invalid",
+      reason: "extraBangs",
+    });
+  for (const text of ["!!persistent", "Explain !!persist", "!!other"])
+    assert.equal(parsePersistentCommand(text), undefined);
 });

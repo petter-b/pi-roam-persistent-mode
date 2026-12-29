@@ -25,12 +25,30 @@ export const snapshotCard: ToolCard = {
         }}
       >
         <strong>Persistent mode · {state.status}</strong>
-        <div>
-          Round {state.round}/{state.maxRounds} · Deadline{" "}
-          <time dateTime={state.deadline}>
-            {new Date(state.deadline).toLocaleString()}
-          </time>
-        </div>
+        {state.kind === "run" && (
+          <>
+            <div>
+              Completed {state.completedRounds}/{state.maxRounds} · Round{" "}
+              {state.round}/{state.maxRounds} · Deadline{" "}
+              <time dateTime={state.deadline}>
+                {new Date(state.deadline).toLocaleString()}
+              </time>
+            </div>
+            {state.secondsLeft !== undefined && (
+              <div>
+                {state.secondsLeft === 0
+                  ? "Deadline expired"
+                  : `${Math.floor(state.secondsLeft / 60)}m ${state.secondsLeft % 60}s until deadline`}{" "}
+                as of {state.observedAt}
+              </div>
+            )}
+          </>
+        )}
+        {state.resume && (
+          <div>
+            Last resume: {state.resume.outcome} at {state.resume.attemptedAt}
+          </div>
+        )}
         {state.detail && <div>{state.detail}</div>}
       </section>
     );

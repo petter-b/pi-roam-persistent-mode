@@ -73,3 +73,76 @@ test("paused cards show the reason rather than the prior checkpoint", () => {
 });
 test("malformed results have no transcript card", () =>
   assert.equal(render("invalid", false), ""));
+
+test("interruption and denied resume appear separately at snapshot time", () => {
+  const html = render(
+    formatStatusSnapshot(
+      {
+        status: "paused",
+        objective: "ship",
+        round: 1,
+        maxRounds: 10,
+        started: 0,
+        deadline: 60000,
+        progress: "",
+        note: "Interrupted.",
+        completedRounds: 0,
+      },
+      70000,
+      {
+        attemptedAt: new Date(65000).toISOString(),
+        outcome: "deadline expired",
+      },
+    ),
+  );
+  assert.match(html, /Completed 0\/10/);
+  assert.match(html, /Deadline expired/);
+  assert.match(html, /Interrupted\./);
+  assert.match(
+    html,
+    /Last resume: deadline expired at 1970-01-01T00:01:05\.000Z/,
+  );
+  assert.match(html, /1970-01-01T00:01:10.000Z/);
+});
+
+test("resume without an objective shows the attempt and no invented budget", () => {
+  const html = render(
+    formatStatusSnapshot(undefined, 100, {
+      outcome: "no objective",
+      attemptedAt: new Date(42).toISOString(),
+    }),
+  );
+  assert.match(html, /No persistent objective/);
+  assert.match(html, /Last resume: no objective at 1970-01-01T00:00:00\.042Z/);
+  assert.doesNotMatch(html, /Round|Completed|deadline/i);
+  assert.equal(
+    render(
+      formatStatusSnapshot(undefined, 100, {
+        outcome: "no objective",
+        attemptedAt: "bad",
+      }),
+      false,
+    ),
+    "",
+  );
+});
+
+test("positive time left uses the observation clock and rounds up partial seconds", () => {
+  const html = render(
+    formatStatusSnapshot(
+      {
+        status: "active",
+        objective: "ship",
+        round: 1,
+        maxRounds: 2,
+        started: 0,
+        deadline: 120000,
+        progress: "",
+        note: "",
+        completedRounds: 0,
+      },
+      59500,
+    ),
+  );
+  assert.match(html, /1m 1s until deadline as of 1970-01-01T00:00:59\.500Z/);
+});
