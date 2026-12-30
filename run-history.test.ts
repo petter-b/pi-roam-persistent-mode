@@ -487,3 +487,33 @@ test("a request cannot target a round beyond the header even before another rece
   events.splice(1, 0, { ...events[1], code: "continueRequested" });
   assert.equal(readHistory(state), undefined);
 });
+test("malformed authoritative resume metadata omits optional history without blocking settlement", () => {
+  for (const lastResume of [null, false, 0, "", {}, []]) {
+    const state = startedRun();
+    Object.assign(state, { lastResume });
+    executeAction(state, {
+      ...firstRequest,
+      action: "progress",
+      note: "built",
+    });
+    assert.equal(state.run?.progress, "built");
+    assert.equal(state.history, undefined);
+    settleTurn(state, {
+      ...firstRequest,
+      stopReason: "stop",
+      text: "DONE: verified",
+    });
+    assert.equal(state.run?.status, "done");
+    assert.equal(state.run?.completedRounds, 1);
+    assert.equal(state.history, undefined);
+    assert.equal(state.lastResume, lastResume);
+    prepareRequest(state, {
+      ...firstRequest,
+      input: 2,
+      task: 2,
+      text: "!persist replacement",
+    });
+    assert.equal(readHistory(state)?.current.partial, false);
+    assert.equal(readHistory(state)?.previous, undefined);
+  }
+});

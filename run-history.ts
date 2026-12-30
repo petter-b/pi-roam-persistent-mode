@@ -325,11 +325,11 @@ function header(run: PersistentRun, attempt?: ResumeAttempt) {
     maxRounds,
     roundStarted: !!run.roundStarted,
     ...(pauseReason !== undefined ? { pauseReason } : {}),
-    ...(attempt
+    ...(attempt !== undefined
       ? {
           lastResume: {
-            outcome: attempt.outcome,
-            attemptedAt: attempt.attemptedAt,
+            outcome: attempt?.outcome,
+            attemptedAt: attempt?.attemptedAt,
           },
         }
       : {}),
