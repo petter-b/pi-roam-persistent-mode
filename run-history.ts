@@ -144,6 +144,25 @@ function counts(
 function bytes(run: HistoryRun) {
   return new TextEncoder().encode(JSON.stringify(run)).length;
 }
+function pauseObservation({ code }: HistoryEvent): HistoryRun["pauseReason"] {
+  switch (code) {
+    case "paused:person":
+      return "user";
+    case "paused:tool":
+    case "paused:marker":
+      return "blocked";
+    case "paused:restart":
+      return "restart";
+    case "paused:failure":
+      return "failure";
+    case "paused:repetition":
+      return "repetition";
+  }
+  if (code.startsWith("budget:")) return "budget";
+  if (/^(interrupted|answered cut|queued cut|unanswered):/.test(code))
+    return "interrupted";
+}
+
 function validRun(run: HistoryRun) {
   if (
     !fields(run, [
@@ -208,6 +227,19 @@ function validRun(run: HistoryRun) {
     previous = e;
   }
   if (!run.partial) {
+    if (run.status === "paused") {
+      // Denied attempts leave the original pause in force.
+      const pause = run.events.findLast(
+        (e) => !e.code.startsWith("resume:") || e.code === "resume:resumed",
+      );
+      if (
+        !pause ||
+        pauseObservation(pause) !== run.pauseReason ||
+        pause.round !== run.round ||
+        pause.completedRounds !== run.completedRounds
+      )
+        return false;
+    }
     // A continuation receipt precedes the round increment in the same commit.
     if (
       !previous ||
@@ -299,6 +331,7 @@ export function readHistory(state: PersistentState) {
     return;
   const current = history.current;
   if (
+    (current.lastResume === undefined) !== (lastResume === undefined) ||
     current.lastResume?.outcome !== lastResume?.outcome ||
     current.lastResume?.attemptedAt !== lastResume?.attemptedAt
   )
@@ -315,11 +348,7 @@ function trimHistory(run: HistoryRun) {
   const events = run.events;
   while (events.length > 24 || bytes(run) > 6144) {
     run.partial = true;
-    const pause = events.findLast((e) =>
-      /^(paused|interrupted|answered cut|queued cut|unanswered|budget):/.test(
-        e.code,
-      ),
-    );
+    const pause = events.findLast(pauseObservation);
     const resume = events.findLast((e) => e.code.startsWith("resume:"));
     const index = events.findIndex(
       (e) =>

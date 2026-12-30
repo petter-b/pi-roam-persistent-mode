@@ -375,3 +375,58 @@ test("reject regressing counters and complete timelines that lose the latest dec
   events.splice(1);
   assert.equal(readHistory(s), undefined);
 });
+test("a complete paused history needs a matching pause after the last successful resume", () => {
+  const s: PersistentState = {};
+  for (const [i, command] of ["task", "pause", "resume", "pause"].entries()) {
+    prepareRequest(s, {
+      boot: "boot",
+      input: i + 1,
+      task: i + 1,
+      text: "!persist " + command,
+      now: i,
+    });
+  }
+  assert.equal(readHistory(s)?.current.partial, false);
+  const events = s.history!.current.events;
+  events.at(-1)!.code = "interrupted:new input";
+  assert.equal(readHistory(s), undefined);
+  events.pop();
+  assert.equal(readHistory(s), undefined);
+});
+test("a missing pause cannot claim complete coverage, but partial legacy coverage is valid", () => {
+  const s: PersistentState = {};
+  prepareRequest(s, {
+    boot: "boot",
+    input: 1,
+    task: 1,
+    text: "!persist task",
+    now: 1,
+  });
+  prepareRequest(s, {
+    boot: "boot",
+    input: 2,
+    task: 2,
+    text: "!persist pause",
+    now: 2,
+  });
+  s.history!.current.events.pop();
+  assert.match(formatHistory(s), /unavailable/);
+  s.history!.current.partial = true;
+  assert.match(formatHistory(s), /partial history/);
+});
+test("malformed authoritative lastResume is not equivalent to an absent attempt", () => {
+  const s: PersistentState = {};
+  prepareRequest(s, {
+    boot: "boot",
+    input: 1,
+    task: 1,
+    text: "!persist task",
+    now: 1,
+  });
+  assert.ok(readHistory(s));
+  for (const lastResume of [{}, null, []]) {
+    Object.assign(s, { lastResume });
+    assert.equal(readHistory(s), undefined);
+    assert.match(formatHistory(s), /unavailable/);
+  }
+});
