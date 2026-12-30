@@ -62,7 +62,7 @@ A queued `!persist status` reports the snapshot without spending a round. Sendin
 
 Unrelated input, including a subagent report, can pause a run. Check status and resume explicitly. Pausing does not stop the clock.
 
-Status snapshots show completed rounds separately from the round number. An interruption in round 1 can leave 0 completed. Time left is measured when the snapshot was taken, not when you read the card. The latest resume attempt has its own timestamp and outcome, separate from the pause reason. A new objective clears that history.
+Status snapshots show completed rounds separately from the round number. An interruption in round 1 can leave 0 completed. Time left is measured when the snapshot was taken, not when you read the card. The latest resume attempt has its own timestamp and outcome, separate from the pause reason. A new objective clears the status snapshot’s last resume attempt.
 
 If you type `!!persist` instead of `!persist`, the plugin asks the agent to request a corrected command rather than act on the message. Like an invalid budget, this can interrupt active work. This instruction does not disable unrelated tools.
 
@@ -85,6 +85,20 @@ Tool results have native transcript cards. Each card is a snapshot, not a live c
 The plugin pauses after three consecutive failed rounds (tool errors, empty answers or answers starting with `ERROR:` or `FAILED:`) or three consecutive matching answers after whitespace normalization and truncation to 2,000 characters. These are heuristics, not semantic progress checks. Native aborts and run failures interrupt the loop. Exhausted budgets require a new start. **The deadline limits continuation, not tokens or the duration of a running tool.**
 
 One Durable document per main conversation stores the objective, progress and round state. Forks start empty. A worker restart or plugin reload fences off the previous worker's active state; the next request pauses it unless a person explicitly starts or resumes. Pi Roam can still recover pending tasks. This does not cancel external jobs. Version 0.2.0 does not import historical 0.1.0 runs.
+
+## Run history (unreleased v0.3.0)
+
+After a run, ask “Show my last two persistent runs. Why did the first pause?” The agent can call `persistent_history` with no arguments in the main conversation. It returns plain text, newest objective first, with UTC timestamps in recording order.
+
+**The tool only reads a snapshot. An ordinary chat message asking for history can still interrupt active work.** Use `!persist status` for current status during a run. Do not send `!persist history`: that starts a new objective named “history”.
+
+- **Requested** means the plugin asked for another round. **Prepared automatically** means it prepared the next work request without intervening input. Neither proves completion. Check the completed count. A status or redundant resume report does not spend a round.
+- A pause and a later resume denial are separate decisions. An abort does not identify who caused it. Evidence accepted means the plugin received a nonempty completion note, not that it verified the work.
+- Each run keeps at most 24 events and 6 KiB. Eviction protects the latest pause, latest resume and terminal receipt. A third start drops the oldest run. Partial or unavailable history means records may be missing, not that nothing happened. A previous run cannot resume.
+- History omits objective, progress and evidence text, model responses and raw errors. Timestamps and categories can still reveal activity. Tool output may remain in transcripts after eviction.
+- Existing v0.2.0 checkpoints need no conversion. The plugin cannot backfill missing events. It hides inconsistent history and starts a partial record on the next observed update. After rollback, changes that leave the same summary may go undetected.
+
+See the [design and storage measurements](docs/run-history-proposal.md).
 
 ## Development
 

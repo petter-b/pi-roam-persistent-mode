@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased] — v0.3.0
+
+### Added
+
+- Read the current and previous objective’s bounded timeline with `persistent_history` in the main conversation. Distinguish continuation requests, work preparation, completed rounds, checkpoints, interruptions, resume decisions and completion receipts.
+- Label incomplete or unavailable history. Keep up to 24 events and 6 KiB per objective without copying note text. Existing budgets, commands and authorization rules still apply. [Usage and limitations](README.md#run-history-unreleased-v030).
+
 ## [0.2.0] - 2026-12-29
 
 ### Changed
