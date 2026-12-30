@@ -430,3 +430,60 @@ test("malformed authoritative lastResume is not equivalent to an absent attempt"
     assert.match(formatHistory(s), /unavailable/);
   }
 });
+const firstRequest = {
+  boot: "boot",
+  input: 1,
+  task: 1,
+  now: 1,
+  text: "!persist task",
+};
+function startedRun(): PersistentState {
+  const state: PersistentState = {};
+  prepareRequest(state, firstRequest);
+  return state;
+}
+for (const action of ["finish", "stop"] as const)
+  test(
+    "complete history rejects work after " +
+      action +
+      " but permits denied resumes",
+    () => {
+      const state = startedRun();
+      executeAction(state, { ...firstRequest, action, note: "verified" });
+      prepareRequest(state, {
+        ...firstRequest,
+        input: 2,
+        task: 2,
+        now: 2,
+        text: "!persist resume",
+      });
+      assert.equal(readHistory(state)?.current.partial, false);
+      const events = state.history!.current.events;
+      events.push({ ...events.at(-1)!, code: "checkpoint" });
+      assert.equal(readHistory(state), undefined);
+    },
+  );
+test("an active history cannot end with an unresolved pause", () => {
+  const state = startedRun();
+  const events = state.history!.current.events;
+  events.push({ ...events[0], code: "paused:person" });
+  assert.equal(readHistory(state), undefined);
+});
+test("automatic preparation needs adjacent request evidence unless history is partial", () => {
+  const state = startedRun();
+  settleTurn(state, { ...firstRequest, stopReason: "stop", text: "more" });
+  prepareRequest(state, { ...firstRequest, task: 2, text: undefined });
+  const run = state.history!.current;
+  assert.equal(run.events.at(-1)?.code, "workPrepared:automatic");
+  run.events.splice(1, 1);
+  assert.equal(readHistory(state), undefined);
+  run.partial = true;
+  assert.ok(readHistory(state));
+});
+test("a request cannot target a round beyond the header even before another receipt", () => {
+  const state = startedRun();
+  executeAction(state, { ...firstRequest, action: "finish", note: "done" });
+  const events = state.history!.current.events;
+  events.splice(1, 0, { ...events[1], code: "continueRequested" });
+  assert.equal(readHistory(state), undefined);
+});

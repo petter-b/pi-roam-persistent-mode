@@ -217,16 +217,30 @@ function validRun(run: HistoryRun) {
           e.completedRounds < previous.completedRounds)) ||
       !member(codes, e.code) ||
       (e.code === "continueRequested" &&
-        (e.completedRounds !== e.round || e.round >= run.maxRounds)) ||
+        (e.completedRounds !== e.round || e.round >= run.round)) ||
       (e.toolTask !== undefined &&
         (e.code !== "checkpoint" ||
           !Number.isSafeInteger(e.toolTask) ||
           e.toolTask < 0))
     )
       return false;
+    if (
+      !run.partial &&
+      e.code === "workPrepared:automatic" &&
+      (previous?.code !== "continueRequested" ||
+        previous.round + 1 !== e.round ||
+        previous.completedRounds !== e.completedRounds)
+    )
+      return false;
     previous = e;
   }
   if (!run.partial) {
+    if (run.status === "active") {
+      const latest = run.events.findLast(
+        (e) => e.code === "resume:resumed" || !!pauseObservation(e),
+      );
+      if (latest && pauseObservation(latest)) return false;
+    }
     if (run.status === "paused") {
       // Denied attempts leave the original pause in force.
       const pause = run.events.findLast(
@@ -250,14 +264,19 @@ function validRun(run: HistoryRun) {
     )
       return false;
   }
-  const terminal = run.events.filter((e) =>
+  const terminalIndex = run.events.findIndex((e) =>
     /^(finished|stopped):/.test(e.code),
   );
-  if (terminal.length > 1) return false;
-  if (terminal.length) {
+  if (terminalIndex !== -1) {
+    const status = run.events[terminalIndex].code.startsWith("finished:")
+      ? "done"
+      : "stopped";
+    if (run.status !== status) return false;
+    // Only a denied resume can produce another receipt for a terminal run.
     if (
-      run.status !==
-      (terminal[0].code.startsWith("finished:") ? "done" : "stopped")
+      run.events
+        .slice(terminalIndex + 1)
+        .some((e) => e.code !== `resume:${status}`)
     )
       return false;
   } else if (
