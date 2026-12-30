@@ -348,3 +348,30 @@ test("a blank action alone does not adopt a history", () => {
   });
   assert.equal(state.history, undefined);
 });
+for (const counters of [{ round: 2 }, { completedRounds: 1 }])
+  test(
+    "reject events ahead of the run header: " + JSON.stringify(counters),
+    () => {
+      const state = legacy();
+      const history = observeHistory(state, 1);
+      history.rotate();
+      history.record("workPrepared:person");
+      history.record("checkpoint", 1);
+      history.save();
+      Object.assign(state.history!.current.events.at(-1)!, counters);
+      assert.match(formatHistory(state), /unavailable/);
+      assert.equal(readHistory(state), undefined);
+    },
+  );
+test("reject regressing counters and complete timelines that lose the latest decision", () => {
+  const s: PersistentState = {};
+  const req = { boot: "boot", input: 1, task: 1, now: 1 };
+  prepareRequest(s, { ...req, text: "!persist task" });
+  settleTurn(s, { ...req, text: "working", stopReason: "stop" });
+  prepareRequest(s, { ...req, task: 2, text: undefined });
+  const events = s.history!.current.events;
+  events.splice(2, 0, { ...events[0], code: "checkpoint" });
+  assert.equal(readHistory(s), undefined);
+  events.splice(1);
+  assert.equal(readHistory(s), undefined);
+});

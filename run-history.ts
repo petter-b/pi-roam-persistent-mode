@@ -186,11 +186,16 @@ function validRun(run: HistoryRun) {
     run.events.length > 24
   )
     return false;
+  let previous: HistoryEvent | undefined;
   for (const e of run.events) {
     if (
       !fields(e, ["at", "round", "completedRounds", "code", "toolTask"]) ||
       !time(e.at) ||
-      !counts(e, run.maxRounds) ||
+      !counts(e, run.round) ||
+      e.completedRounds > run.completedRounds ||
+      (previous &&
+        (e.round < previous.round ||
+          e.completedRounds < previous.completedRounds)) ||
       !member(codes, e.code) ||
       (e.code === "continueRequested" &&
         (e.completedRounds !== e.round || e.round >= run.maxRounds)) ||
@@ -200,9 +205,19 @@ function validRun(run: HistoryRun) {
           e.toolTask < 0))
     )
       return false;
+    previous = e;
   }
-  if (!run.partial && run.events[0]?.code !== "workPrepared:person")
-    return false;
+  if (!run.partial) {
+    // A continuation receipt precedes the round increment in the same commit.
+    if (
+      !previous ||
+      run.events[0].code !== "workPrepared:person" ||
+      previous.completedRounds !== run.completedRounds ||
+      previous.round + (previous.code === "continueRequested" ? 1 : 0) !==
+        run.round
+    )
+      return false;
+  }
   const terminal = run.events.filter((e) =>
     /^(finished|stopped):/.test(e.code),
   );
@@ -344,7 +359,12 @@ export function observeHistory(state: PersistentState, at: number) {
       if (fresh) return this.record("workPrepared:person");
       if (last?.code === "resume:resumed" && !sameInput)
         return this.record("workPrepared:resume");
-      if (sameInput && last?.code.startsWith("reportReturn:"))
+      if (
+        sameInput &&
+        last?.code.startsWith("reportReturn:") &&
+        last.round === state.run?.round &&
+        last.completedRounds === state.run.completedRounds
+      )
         return this.record("workPrepared:afterReport");
       if (
         sameInput &&

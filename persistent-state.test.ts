@@ -822,3 +822,23 @@ test("history with a mismatched request never attributes work automatically", ()
   assert.equal(codes(s)?.at(-1), "workPrepared:unknown");
   assert.equal(s.run?.roundStarted, true);
 });
+for (const mismatch of [{ round: 1 }, { completedRounds: 0 }])
+  test(
+    "report return needs matching counters: " + JSON.stringify(mismatch),
+    () => {
+      const s = fresh();
+      request(s);
+      settle(s, 1, "working", 1);
+      request(s, 2, 2, "!persist status");
+      settle(s, 2, "reported", 3);
+      const report = s.history!.current.events.at(-1)!;
+      assert.equal(report.code, "reportReturn:status");
+      // A partial history can retain only the report receipt.
+      s.history!.current.partial = true;
+      s.history!.current.events = [{ ...report, ...mismatch }];
+      request(s, 2, 4, undefined, "boot1", 3);
+      assert.equal(codes(s)?.at(-1), "workPrepared:unknown");
+      assert.equal(s.run?.roundStarted, true);
+      assert.equal(s.run?.completedRounds, 1);
+    },
+  );
