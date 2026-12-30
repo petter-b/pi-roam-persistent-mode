@@ -83,11 +83,22 @@ async function session(
 }
 
 await test("automatic rounds use native continuation and honor legacy completion", async (t) => {
-  const { send, faux, root } = await session(t, [
+  const { send, faux, root, harness } = await session(t, [
     reply("First pass done."),
     reply("DONE: verified"),
   ]);
   const run = await send("!persist [2 5] objective");
+  assert.deepEqual(
+    (
+      await harness.snapshot(PersistentDoc, root.id, ctx)
+    )?.history?.current.events.map((e) => e.code),
+    [
+      "workPrepared:person",
+      "continueRequested",
+      "workPrepared:automatic",
+      "finished:marker",
+    ],
+  );
   assert.equal(run?.round, 2);
   assert.equal(run.status, "done");
   assert.equal(faux.state.callCount, 2);
@@ -263,6 +274,10 @@ await test("native Stop pauses the durable run", {
   await harness.commit(() => {}, ctx);
   const state = await harness.snapshot(PersistentDoc, root.id, ctx);
   assert.equal(state?.run?.status, "paused");
+  assert.equal(
+    state?.history?.current.events.at(-1)?.code,
+    "unanswered:aborted",
+  );
 });
 
 await test("a cold reopen preserves progress and pauses a previously active checkpoint", async (t) => {
@@ -280,6 +295,7 @@ await test("a cold reopen preserves progress and pauses a previously active chec
       const state = await tx.doc(PersistentDoc, first.root.id);
       assert.ok(state.run);
       state.run.status = "active";
+      delete state.run.pauseReason;
     }, ctx);
   } finally {
     await first.harness.close(ctx);
@@ -291,6 +307,11 @@ await test("a cold reopen preserves progress and pauses a previously active chec
   );
   try {
     const snapshot = await second.send("!persist status");
+    const history = (
+      await second.harness.snapshot(PersistentDoc, second.root.id, ctx)
+    )?.history;
+    assert.equal(history?.current.partial, true);
+    assert.equal(history?.current.events.at(-1)?.code, "paused:restart");
     assert.equal(snapshot?.progress, "built");
     assert.equal(snapshot.status, "paused");
     assert.match(snapshot.note, /restart/i);
@@ -323,6 +344,18 @@ await test("queued status observes without spending the pending round", async (t
   ]);
   await send("!persist [2 5] work");
   await report;
+  assert.deepEqual(
+    (
+      await harness.snapshot(PersistentDoc, root.id, ctx)
+    )?.history?.current.events.map((e) => e.code),
+    [
+      "workPrepared:person",
+      "continueRequested",
+      "reportReturn:status",
+      "workPrepared:afterReport",
+      "finished:marker",
+    ],
+  );
   const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
   assert.equal(run?.note, "verified");
   assert.equal(run.completedRounds, 2);
@@ -384,6 +417,19 @@ await test("queued resume on an active run cannot reset a failure streak", async
   ]);
   await send("!persist [4 5] work");
   await resumed;
+  assert.deepEqual(
+    (
+      await harness.snapshot(PersistentDoc, root.id, ctx)
+    )?.history?.current.events
+      .slice(-4)
+      .map((e) => e.code),
+    [
+      "resume:already active",
+      "reportReturn:alreadyActive",
+      "workPrepared:afterReport",
+      "paused:failure",
+    ],
+  );
   const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
   assert.equal(run?.pauseReason, "failure");
   assert.equal(run.completedRounds, 3);
@@ -403,6 +449,10 @@ await test("forking at a response starts without the parent checkpoint", async (
     firstEntry.id,
     { ownership: { kind: "ownerless" } },
     ctx,
+  );
+  assert.equal(
+    (await harness.snapshot(PersistentDoc, fork.id, ctx))?.history,
+    undefined,
   );
   assert.equal(
     (await harness.snapshot(PersistentDoc, fork.id, ctx))?.run,
@@ -606,4 +656,23 @@ await test("malformed start preserves a paused run and status exposes a denied r
   const observedAt = record["observedAt"];
   assert.ok(typeof observedAt === "string");
   assert.equal(record["remainingMs"], paused.deadline - Date.parse(observedAt));
+});
+test("queued ordinary input displaces a requested continuation before preparation", async (t) => {
+  let placed!: Promise<unknown>;
+  const { send, submit, harness, root } = await session(t, [
+    async () => {
+      placed = (await submit("question")).wait(ctx);
+      return reply("more");
+    },
+    reply("answer"),
+  ]);
+  await send("!persist work");
+  await placed;
+  const history = (await harness.snapshot(PersistentDoc, root.id, ctx))
+    ?.history;
+  assert.deepEqual(
+    history?.current.events.map((e) => e.code),
+    ["workPrepared:person", "continueRequested", "interrupted:queued input"],
+  );
+  assert.equal(history?.current.completedRounds, 1);
 });

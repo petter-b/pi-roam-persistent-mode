@@ -678,3 +678,118 @@ await test("deadline takes precedence when both limits are exhausted", () => {
   assert.equal(s.lastResume?.outcome, "deadline expired");
   assert.equal(run.status, "paused");
 });
+
+function codes(s: PersistentState) {
+  return s.history?.current.events.map((e) => e.code);
+}
+test("history separates requested, prepared and completed work, with one receipt per tool task", () => {
+  const s = fresh();
+  request(s);
+  settle(s, 1, "secret reply", 10);
+  assert.deepEqual(codes(s), ["workPrepared:person", "continueRequested"]);
+  assert.equal(s.history?.current.completedRounds, 1);
+  request(s, 1, 11, undefined, "boot1", 2);
+  for (const toolTask of [4, 4, 5])
+    executeAction(s, {
+      boot: "boot1",
+      input: 1,
+      now: 12,
+      toolTask,
+      action: "progress",
+      note: "secret note",
+    });
+  settle(s, 3, "DONE: secret proof", 13);
+  assert.deepEqual(codes(s), [
+    "workPrepared:person",
+    "continueRequested",
+    "workPrepared:automatic",
+    "checkpoint",
+    "checkpoint",
+    "finished:marker",
+  ]);
+  assert.equal(s.history?.current.completedRounds, 2);
+  assert.doesNotMatch(JSON.stringify(s.history), /secret|ship it/);
+});
+
+test("history records interrupted attempt, denied resume and replacement without renewing authority", () => {
+  const s = fresh();
+  request(s);
+  for (let i = 0; i < 2; i++)
+    handleRunEnd(s, {
+      task: 1,
+      kind: "unanswered",
+      reason: "aborted",
+      nextInput: undefined,
+      nextText: undefined,
+      now: 5,
+    });
+  request(s, 2, 1800000, "!persist resume");
+  assert.deepEqual(codes(s), [
+    "workPrepared:person",
+    "unanswered:aborted",
+    "resume:deadline expired",
+  ]);
+  request(s, 3, 1800001, "!persist second");
+  assert.equal(s.history?.previous?.pauseReason, "interrupted");
+  assert.equal(s.history?.previous?.completedRounds, 0);
+  request(s, 4, 1800002, "!persist third");
+  assert.equal(s.history?.previous?.started, 1800001);
+  assert.equal(s.history?.current.started, 1800002);
+});
+
+test("human transitions and boot fence preserve same-time ordering", () => {
+  const s = fresh();
+  request(s);
+  request(s, 2, 1, "!persist pause");
+  request(s, 3, 2, "!persist resume");
+  request(s, 4, 3, "!persist resume", "boot2");
+  request(s, 5, 4, "!persist stop", "boot2");
+  assert.deepEqual(codes(s), [
+    "workPrepared:person",
+    "paused:person",
+    "resume:resumed",
+    "workPrepared:resume",
+    "paused:restart",
+    "resume:resumed",
+    "workPrepared:resume",
+    "stopped:person",
+  ]);
+});
+
+test("recovered callback before prepare adopts partial history and filters runtime reasons", () => {
+  for (const [kind, cut, expected] of [
+    ["answered", "faulted", "answered cut:faulted"],
+    ["answered", "secret", "answered cut:unknown"],
+    ["unanswered", undefined, "unanswered:unknown"],
+  ] as const) {
+    const s = fresh();
+    request(s);
+    delete s.history;
+    handleRunEnd(s, {
+      task: 1,
+      kind,
+      cut,
+      reason: "secret",
+      nextInput: undefined,
+      nextText: undefined,
+      now: 5,
+    });
+    assert.equal((s as PersistentState).history?.current.partial, true);
+    assert.deepEqual(codes(s), [expected]);
+    assert.doesNotMatch(JSON.stringify(s.history), /secret/);
+  }
+});
+
+test("history records guard precedence and budget exhaustion after charging", () => {
+  for (const [text, expected] of [
+    ["FAILED: reason", "paused:failure"],
+    ["same", "paused:repetition"],
+    ["", "budget:round limit reached"],
+  ]) {
+    const s = fresh();
+    request(s);
+    for (let i = 1; i <= 3; i++) settle(s, i, text || String(i), i);
+    assert.equal(codes(s)?.at(-1), expected);
+    assert.equal(s.history?.current.completedRounds, 3);
+  }
+});

@@ -134,6 +134,7 @@ function persistentTools(boot: string) {
               boot,
               input: await currentInput(tx),
               now: Date.now(),
+              toolTask: api.taskId,
               action,
               note,
             });
@@ -225,6 +226,7 @@ export function createPersistentExtension(
               handleRunEnd(s, {
                 task: end.taskId,
                 kind: "unanswered",
+                now: api.now(),
                 reason: end.reason,
               });
               return;
@@ -233,6 +235,8 @@ export function createPersistentExtension(
             handleRunEnd(s, {
               task: end.taskId,
               kind: "answered",
+              now: api.now(),
+              cut: end.cut,
               nextInput,
               nextText,
             });
