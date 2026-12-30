@@ -35,7 +35,18 @@ test("legacy adoption omits content and rejects stale resume metadata", () => {
   };
   assert.equal(readHistory(state), undefined);
   observeHistory(state, 11).save();
-  assert.deepEqual(readHistory(state)?.current.events, []);
+  assert.equal(readHistory(state), undefined);
+  executeAction(state, {
+    boot: "boot",
+    input: 1,
+    action: "progress",
+    note: "next",
+    now: 12,
+  });
+  assert.deepEqual(
+    readHistory(state)?.current.events.map((e) => e.at),
+    [12],
+  );
   delete state.lastResume;
   assert.equal(readHistory(state), undefined);
 });
@@ -250,4 +261,90 @@ test("contradictory terminal receipts and missing start records cannot claim com
   assert.equal(readHistory(state), undefined);
   events.length = 0;
   assert.equal(readHistory(state), undefined);
+});
+test("no-op preparation and rejected actions leave unavailable history untouched until a receipt", () => {
+  for (const shape of ["absent", "inconsistent", "future"]) {
+    const state = legacy();
+    if (shape === "inconsistent") {
+      executeAction(state, {
+        boot: "boot",
+        input: 1,
+        action: "progress",
+        note: "first",
+        now: 2,
+      });
+      state.history!.current.deadline++;
+    }
+    if (shape === "future") Object.assign(state, { history: { schema: 2 } });
+    const before = structuredClone(state.history);
+    prepareRequest(state, {
+      boot: "boot",
+      input: 1,
+      task: 2,
+      text: undefined,
+      now: 3,
+    });
+    assert.deepEqual(state.history, before, shape);
+    executeAction(state, {
+      boot: "boot",
+      input: 1,
+      action: "finish",
+      note: " ",
+      now: 4,
+    });
+    assert.deepEqual(state.history, before, shape);
+    assert.match(formatHistory(state), /unavailable/);
+    executeAction(state, {
+      boot: "boot",
+      input: 1,
+      action: "progress",
+      note: "second",
+      now: 5,
+    });
+    assert.equal(readHistory(state)?.current.partial, true);
+    assert.deepEqual(
+      readHistory(state)?.current.events.map((e) => e.at),
+      [5],
+    );
+  }
+});
+test("status and ordinary preparation do not discard orphaned history or adopt a legacy paused run", () => {
+  const orphan: PersistentState = {};
+  Object.assign(orphan, { history: { schema: 2 } });
+  prepareRequest(orphan, {
+    boot: "boot",
+    input: 1,
+    task: 1,
+    text: "ordinary",
+    now: 1,
+  });
+  assert.deepEqual(orphan.history, { schema: 2 });
+  const paused = legacy();
+  prepareRequest(paused, {
+    boot: "boot",
+    input: 2,
+    task: 2,
+    text: "!persist pause",
+    now: 2,
+  });
+  delete paused.history;
+  prepareRequest(paused, {
+    boot: "boot",
+    input: 3,
+    task: 3,
+    text: "!persist status",
+    now: 3,
+  });
+  assert.equal(paused.history, undefined);
+});
+test("a blank action alone does not adopt a history", () => {
+  const state = legacy();
+  executeAction(state, {
+    boot: "boot",
+    input: 1,
+    action: "pause",
+    note: " ",
+    now: 1,
+  });
+  assert.equal(state.history, undefined);
 });

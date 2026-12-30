@@ -317,6 +317,7 @@ function trimHistory(run: HistoryRun) {
 
 /** Observe one transaction. Rotate immediately before replacing the run; save after its final counter update. */
 export function observeHistory(state: PersistentState, at: number) {
+  let changed = false;
   const prior = readHistory(state);
   let previous = prior?.previous;
   let events = prior ? [...prior.current.events] : ([] as HistoryEvent[]);
@@ -329,6 +330,7 @@ export function observeHistory(state: PersistentState, at: number) {
   }
   return {
     rotate() {
+      changed = true;
       previous = snapshot();
       events = [];
       partial = false;
@@ -358,6 +360,7 @@ export function observeHistory(state: PersistentState, at: number) {
       if (toolTask !== undefined && events.some((e) => e.toolTask === toolTask))
         return;
       const { round, completedRounds } = state.run;
+      changed = true;
       events.push({
         at,
         round,
@@ -367,6 +370,8 @@ export function observeHistory(state: PersistentState, at: number) {
       });
     },
     save() {
+      // Task/input fences can change without a new history observation.
+      if (!changed) return;
       const current = snapshot();
       if (current)
         state.history = {
