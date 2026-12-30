@@ -1,3 +1,4 @@
+import type { RunHistory } from "./run-history.ts";
 import { parsePersistentCommand, type PersistentCommand } from "./commands.ts";
 import type { PersistentAction } from "./plugin.ts";
 import {
@@ -43,6 +44,7 @@ const reportPrompts = {
 
 /** A single conversation's checkpoint. IDs come from Durable, never model arguments. */
 export type PersistentState = {
+  history?: RunHistory;
   /** Latest placed input entry ID, not a submission ID. */
   input?: number;
   boot?: string;
