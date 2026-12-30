@@ -198,6 +198,23 @@ function validRun(run: HistoryRun) {
     )
       return false;
   }
+  if (!run.partial && run.events[0]?.code !== "workPrepared:person")
+    return false;
+  const terminal = run.events.filter((e) =>
+    /^(finished|stopped):/.test(e.code),
+  );
+  if (terminal.length > 1) return false;
+  if (terminal.length) {
+    if (
+      run.status !==
+      (terminal[0].code.startsWith("finished:") ? "done" : "stopped")
+    )
+      return false;
+  } else if (
+    !run.partial &&
+    (run.status === "done" || run.status === "stopped")
+  )
+    return false;
   const attempt = run.lastResume;
   const receipt = run.events.findLast((e) => e.code.startsWith("resume:"));
   if (attempt !== undefined) {
