@@ -793,3 +793,32 @@ test("history records guard precedence and budget exhaustion after charging", ()
     assert.equal(s.history?.current.completedRounds, 3);
   }
 });
+test("queued command retains an answered cut without inventing a pause or duplicating callbacks", () => {
+  const s = fresh();
+  request(s);
+  settle(s, 1, "more", 2);
+  for (let i = 0; i < 2; i++)
+    handleRunEnd(s, {
+      task: 1,
+      kind: "answered",
+      nextInput: 2,
+      nextText: "!persist status",
+      cut: "restart_limit",
+      now: 3,
+    });
+  assert.equal(s.run?.status, "active");
+  assert.deepEqual(codes(s), [
+    "workPrepared:person",
+    "continueRequested",
+    "deferred cut:restart_limit",
+  ]);
+});
+test("history with a mismatched request never attributes work automatically", () => {
+  const s = fresh();
+  request(s);
+  settle(s, 1, "more", 2);
+  s.history!.current.events.at(-1)!.round = 2;
+  request(s, 1, 3, undefined, "boot1", 2);
+  assert.equal(codes(s)?.at(-1), "workPrepared:unknown");
+  assert.equal(s.run?.roundStarted, true);
+});

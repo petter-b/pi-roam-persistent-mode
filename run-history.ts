@@ -59,6 +59,7 @@ const codes = [
   "stopped:person",
   ...outcomes.map((value) => `resume:${value}` as const),
   ...cuts.map((value) => `answered cut:${value}` as const),
+  ...cuts.map((value) => `deferred cut:${value}` as const),
   ...cuts.map((value) => `queued cut:${value}` as const),
   ...failures.map((value) => `unanswered:${value}` as const),
 ] as const;
@@ -191,6 +192,8 @@ function validRun(run: HistoryRun) {
       !time(e.at) ||
       !counts(e, run.maxRounds) ||
       !member(codes, e.code) ||
+      (e.code === "continueRequested" &&
+        (e.completedRounds !== e.round || e.round >= run.maxRounds)) ||
       (e.toolTask !== undefined &&
         (e.code !== "checkpoint" ||
           !Number.isSafeInteger(e.toolTask) ||
@@ -330,8 +333,25 @@ export function observeHistory(state: PersistentState, at: number) {
       events = [];
       partial = false;
     },
-    lastCode() {
-      return events.at(-1)?.code;
+    deferredCut(cut: string) {
+      if (!events.at(-1)?.code.startsWith("deferred cut:"))
+        this.record(`deferred cut:${member(cuts, cut) ? cut : "unknown"}`);
+    },
+    prepared(fresh: boolean, sameInput: boolean) {
+      const last = events.at(-1);
+      if (fresh) return this.record("workPrepared:person");
+      if (last?.code === "resume:resumed" && !sameInput)
+        return this.record("workPrepared:resume");
+      if (sameInput && last?.code.startsWith("reportReturn:"))
+        return this.record("workPrepared:afterReport");
+      if (
+        sameInput &&
+        last?.code === "continueRequested" &&
+        last.round + 1 === state.run?.round &&
+        last.completedRounds === state.run.completedRounds
+      )
+        return this.record("workPrepared:automatic");
+      this.record("workPrepared:unknown");
     },
     record(code: EventCode, toolTask?: number) {
       if (!state.run) return;
@@ -410,6 +430,8 @@ function describeEvent({ code, round }: HistoryEvent) {
       return "Automatic pause: " + detail;
     case "interrupted":
       return "Interrupted: " + detail;
+    case "deferred cut":
+      return "Queued command pending; answered cut: " + detail;
     case "queued cut":
       return "Interrupted: queued input and answered cut: " + detail;
     default:

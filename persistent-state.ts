@@ -346,18 +346,7 @@ export function prepareRequest(
   const started = s.run?.roundStarted;
   beginRequest(s, req.task, req.now, history);
   if (!started && s.run?.roundStarted) {
-    const last = history.lastCode();
-    history.record(
-      oldRun !== s.run
-        ? "workPrepared:person"
-        : last === "resume:resumed" && previous !== req.input
-          ? "workPrepared:resume"
-          : last?.startsWith("reportReturn:")
-            ? "workPrepared:afterReport"
-            : last === "continueRequested" && previous === req.input
-              ? "workPrepared:automatic"
-              : "workPrepared:unknown",
-    );
+    history.prepared(oldRun !== s.run, previous === req.input);
   }
   history.save();
   return formatPrompt(s, req.now);
@@ -528,7 +517,14 @@ export function handleRunEnd(s: PersistentState, req: RunEndRequest) {
   // Durable places queued input instead of taking our requested continuation.
   // Let the placed command own the transition. A synthetic pause
   // would mask a user pause or let resume reset active guardrails.
-  if (queued && preservesQueuedCommand(req.nextText)) return;
+  if (queued && preservesQueuedCommand(req.nextText)) {
+    if (req.cut !== undefined) {
+      const history = observeHistory(s, req.now ?? Date.now());
+      history.deferredCut(req.cut);
+      history.save();
+    }
+    return;
+  }
   const history = observeHistory(s, req.now ?? Date.now());
   history.record(runEndCode("answered", queued, undefined, req.cut));
   pauseRun(s, "interrupted", "Continuation interrupted.");
