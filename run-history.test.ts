@@ -80,3 +80,39 @@ test("invalid history cannot enter the projection", () => {
   Object.assign(state, { history: { schema: 2, current: valid.current } });
   assert.equal(readHistory(state), undefined);
 });
+import { formatHistory } from "./run-history.ts";
+test("history reads never mutate state and clearly mark unavailable, partial and replaced records", () => {
+  const s = legacy();
+  assert.match(formatHistory({}), /No recorded history/);
+  assert.match(formatHistory(s), /unavailable/);
+  prepareRequest(s, {
+    input: 2,
+    task: 2,
+    now: 2,
+    boot: "boot",
+    text: "!persist pause",
+  });
+  prepareRequest(s, {
+    input: 3,
+    task: 3,
+    now: 2000000,
+    boot: "boot",
+    text: "!persist resume",
+  });
+  prepareRequest(s, {
+    input: 4,
+    task: 4,
+    now: 2000010,
+    boot: "boot",
+    text: "!persist secret",
+  });
+  const before = structuredClone(s);
+  assert.match(
+    formatHistory(s),
+    /Current.*complete history.*Previous.*partial history.*Paused by person.*Resume denied: deadline expired/s,
+  );
+  assert.deepEqual(s, before);
+  Object.assign(s.history!.current.events[0], { code: "secret" });
+  assert.match(formatHistory(s), /unavailable/);
+  assert.doesNotMatch(formatHistory(s), /secret/);
+});

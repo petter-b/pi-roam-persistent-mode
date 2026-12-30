@@ -1,3 +1,4 @@
+import { formatHistory } from "./run-history.ts";
 import { formatStatusSnapshot } from "./status-card.ts";
 import { contribute, defineFacet, obj, str } from "@earendil-works/pi-roam/v1";
 import {
@@ -34,6 +35,7 @@ import {
 import {
   persistentActions,
   persistentActionTools,
+  persistentHistoryTool,
   persistentStatusTool,
   persistentPlugin,
 } from "./plugin.ts";
@@ -112,6 +114,20 @@ function persistentTools(boot: string) {
             },
           ],
         };
+      },
+    }),
+    defineTool({
+      name: persistentHistoryTool,
+      scope: "main",
+      direct: true,
+      description:
+        "Read the current and previous persistent run history without changing either run.",
+      parameters: obj({}),
+      async execute(_, api, ctx) {
+        if (api.conversationId !== root)
+          throw Error("Persistent mode requires the main conversation.");
+        const state = await api.snapshot(PersistentDoc, root, ctx);
+        return { output: [{ type: "text", text: formatHistory(state) }] };
       },
     }),
     ...persistentActions.map((action) =>

@@ -676,3 +676,30 @@ test("queued ordinary input displaces a requested continuation before preparatio
   );
   assert.equal(history?.current.completedRounds, 1);
 });
+test("persistent_history projects receipts without disclosing notes or changing the terminal run", async (t) => {
+  const { send, harness, root } = await session(t, [
+    call("progress", "secret progress"),
+    call("finish", "secret evidence"),
+    reply("ok"),
+    call("history"),
+    reply("read"),
+  ]);
+  await send("!persist secret objective");
+  const before = await harness.snapshot(PersistentDoc, root.id, ctx);
+  await send("show history");
+  const after = await harness.snapshot(PersistentDoc, root.id, ctx);
+  assert.deepEqual(before?.run, after?.run);
+  assert.deepEqual(before?.history, after?.history);
+  const { items } = await root.entries({}, 64, undefined, ctx);
+  const result = items
+    .flatMap((e) => e.model ?? [])
+    .find(
+      (m) => m.role === "toolResult" && m.toolName === "persistent_history",
+    );
+  assert.ok(result?.role === "toolResult" && !result.isError);
+  const text = JSON.stringify(result.content);
+  assert.match(text, /Checkpoint recorded/);
+  assert.match(text, /Evidence accepted via tool/);
+  assert.doesNotMatch(text + JSON.stringify(after?.history), /secret/);
+  assert.doesNotMatch(text, /toolTask|boot/);
+});

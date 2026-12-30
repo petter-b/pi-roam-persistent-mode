@@ -341,3 +341,96 @@ export function observeHistory(state: PersistentState, at: number) {
     },
   };
 }
+function describeEvent({ code, round }: HistoryEvent) {
+  switch (code) {
+    case "checkpoint":
+      return "Checkpoint recorded via tool";
+    case "continueRequested":
+      return `Round completed; requested round ${round + 1}`;
+    case "workPrepared:automatic":
+      return "Work prepared automatically";
+    case "workPrepared:person":
+      return "Work prepared on person start";
+    case "workPrepared:resume":
+      return "Work prepared after resume";
+    case "workPrepared:afterReport":
+      return "Work prepared after report";
+    case "workPrepared:unknown":
+      return "Work prepared (source unknown)";
+    case "paused:person":
+      return "Paused by person";
+    case "paused:restart":
+      return "Paused on worker restart";
+    case "paused:tool":
+      return "Agent paused via tool";
+    case "paused:marker":
+      return "Agent paused via marker";
+    case "stopped:person":
+      return "Stopped by person";
+    case "resume:resumed":
+      return "Person resumed work";
+    case "resume:already active":
+      return "Person requested resume: already active";
+    case "reportReturn:alreadyActive":
+      return "Already active report; requested pending work";
+    case "reportReturn:status":
+      return "Status report; requested pending work";
+    case "reportReturn:unknown":
+      return "Report; requested pending work";
+    case "interrupted:queued input":
+      return "Interrupted: queued input displaced continuation";
+  }
+  const [kind, detail] = code.split(":");
+  switch (kind) {
+    case "resume":
+      return "Person · Resume denied: " + detail;
+    case "finished":
+      return "Evidence accepted via " + detail;
+    case "stopped":
+      return "Agent stopped via " + detail;
+    case "paused":
+    case "budget":
+      return "Automatic pause: " + detail;
+    case "interrupted":
+      return "Interrupted: " + detail;
+    case "queued cut":
+      return "Interrupted: queued input and answered cut: " + detail;
+    default:
+      return `Interrupted: ${kind}: ${detail}`;
+  }
+}
+
+function formatRun(run: HistoryRun, slot: string) {
+  const status = run.pauseReason ? `paused (${run.pauseReason})` : run.status;
+  const coverage = run.partial
+    ? "partial history · some events unavailable"
+    : "complete history";
+  const lines = [
+    `${slot} · ${status} · round ${run.round} · completed ${run.completedRounds}/${run.maxRounds} · ${coverage}`,
+    `Started ${new Date(run.started).toISOString()} · deadline ${new Date(run.deadline).toISOString()}`,
+  ];
+  if (run.lastResume && !run.events.some((e) => e.code.startsWith("resume:")))
+    lines.push(
+      `Last recorded person resume: ${run.lastResume.attemptedAt} · ${run.lastResume.outcome}`,
+    );
+  for (const event of run.events)
+    lines.push(
+      `${new Date(event.at).toISOString()} · R${event.round} · ${describeEvent(event)} · ${event.completedRounds} completed`,
+    );
+  return lines.join("\n");
+}
+
+/** Format validated history only; never include task IDs, notes or objectives. */
+export function formatHistory(state: PersistentState = {}) {
+  const history = readHistory(state);
+  if (!history)
+    return state.run || state.history !== undefined
+      ? "Persistent history unavailable."
+      : "No recorded history.";
+  return (
+    formatRun(history.current, "Current") +
+    (history.previous
+      ? "\n\n" + formatRun(history.previous, "Previous (replaced)")
+      : "")
+  );
+}
