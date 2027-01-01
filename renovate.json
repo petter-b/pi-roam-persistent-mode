@@ -1,6 +1,78 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended"
+    "config:best-practices",
+    ":approveMajorUpdates",
+    ":enableVulnerabilityAlerts"
+  ],
+  "minimumReleaseAge": "14 days",
+  "timezone": "Europe/Stockholm",
+  "schedule": ["* 13-17 * * *"],
+  "prConcurrentLimit": 5,
+  "packageRules": [
+    {
+      "description": "Keep package.json range choices intact (package-lock.json pins exact versions)",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["pin"],
+      "enabled": false
+    },
+    {
+      "description": "Group non-breaking npm patch updates (excluding coupled toolchains)",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "npm-non-major",
+      "matchPackageNames": [
+        "!@typescript/native",
+        "!@typescript/typescript6",
+        "!typescript",
+        "!eslint",
+        "!@eslint/js",
+        "!typescript-eslint",
+        "!node",
+        "!@types/node"
+      ]
+    },
+    {
+      "description": "Group non-breaking >=1.x npm minor updates (excluding coupled toolchains)",
+      "matchManagers": ["npm"],
+      "matchCurrentVersion": "!/^0\\./",
+      "matchUpdateTypes": ["minor"],
+      "groupName": "npm-non-major",
+      "matchPackageNames": [
+        "!@typescript/native",
+        "!@typescript/typescript6",
+        "!typescript",
+        "!eslint",
+        "!@eslint/js",
+        "!typescript-eslint",
+        "!node",
+        "!@types/node"
+      ]
+    },
+    {
+      "description": "Upgrade TypeScript 7, TypeScript 6 API shim, and tsgo ESLint together",
+      "matchManagers": ["npm"],
+      "matchPackageNames": [
+        "@typescript/native",
+        "@typescript/typescript6",
+        "typescript",
+        "eslint",
+        "@eslint/js",
+        "typescript-eslint"
+      ],
+      "groupName": "typescript-lint-toolchain"
+    },
+    {
+      "description": "Keep .node-version, engines.node, and @types/node aligned",
+      "matchPackageNames": ["node", "@types/node"],
+      "groupName": "node-runtime"
+    },
+    {
+      "description": "Require Dependency Dashboard approval for 0.x minor (potentially breaking) updates",
+      "matchManagers": ["npm"],
+      "matchCurrentVersion": "/^0\\./",
+      "matchUpdateTypes": ["minor"],
+      "dependencyDashboardApproval": true
+    }
   ]
 }
