@@ -6,7 +6,13 @@ import {
   prepareRequest,
   type PersistentState,
 } from "./persistent-state.ts";
-import { formatHistory, observeHistory, readHistory } from "./run-history.ts";
+import {
+  formatHistory,
+  observeHistory,
+  readHistory,
+  type HistoryEvent,
+  type RunHistory,
+} from "./run-history.ts";
 
 function legacy(): PersistentState {
   const state: PersistentState = {};
@@ -21,7 +27,28 @@ function legacy(): PersistentState {
   return state;
 }
 
-test("legacy adoption omits content and rejects stale resume metadata", () => {
+function requireHistory(state: PersistentState): RunHistory {
+  const history = state.history;
+  assert.ok(history);
+  return history;
+}
+
+function requireReadHistory(state: PersistentState): RunHistory {
+  const history = readHistory(state);
+  assert.ok(history);
+  return history;
+}
+
+function requireEvent(
+  events: readonly HistoryEvent[],
+  index: number,
+): HistoryEvent {
+  const event = index < 0 ? events.at(index) : events[index];
+  assert.ok(event);
+  return event;
+}
+
+await test("legacy adoption omits content and rejects stale resume metadata", () => {
   const state = legacy();
   assert.equal(readHistory(state), undefined);
   const history = observeHistory(state, 10);
@@ -51,7 +78,7 @@ test("legacy adoption omits content and rejects stale resume metadata", () => {
   assert.equal(readHistory(state), undefined);
 });
 
-test("bounded eviction protects pause and resume, preserves commit order and deduplicates retained tasks", () => {
+await test("bounded eviction protects pause and resume, preserves commit order and deduplicates retained tasks", () => {
   const state = legacy();
   const history = observeHistory(state, 10);
   history.rotate();
@@ -64,7 +91,7 @@ test("bounded eviction protects pause and resume, preserves commit order and ded
   for (let id = 1; id <= 1000; id++) history.record("checkpoint", id);
   history.record("checkpoint", 999);
   history.save();
-  const run = readHistory(state)!.current;
+  const run = requireReadHistory(state).current;
   assert.equal(run.partial, true);
   assert.equal(run.events.length, 24);
   assert.deepEqual(
@@ -75,12 +102,12 @@ test("bounded eviction protects pause and resume, preserves commit order and ded
   assert.ok(Buffer.byteLength(JSON.stringify(run)) <= 6144);
 });
 
-test("invalid history cannot enter the projection", () => {
+await test("invalid history cannot enter the projection", () => {
   const state = legacy();
   const history = observeHistory(state, 1);
   history.record("checkpoint", 1);
   history.save();
-  const valid = structuredClone(state.history!);
+  const valid = structuredClone(requireHistory(state));
   for (const event of [
     { code: "secret" },
     { extra: "secret" },
@@ -90,14 +117,14 @@ test("invalid history cannot enter the projection", () => {
     { code: "finished:tool" },
   ]) {
     state.history = structuredClone(valid);
-    Object.assign(state.history.current.events[0], event);
+    Object.assign(requireEvent(state.history.current.events, 0), event);
     assert.equal(readHistory(state), undefined);
   }
   Object.assign(state, { history: { schema: 2, current: valid.current } });
   assert.equal(readHistory(state), undefined);
 });
 
-test("history reads never mutate state and clearly mark unavailable, partial and replaced records", () => {
+await test("history reads never mutate state and clearly mark unavailable, partial and replaced records", () => {
   const s = legacy();
   assert.match(formatHistory({}), /No recorded history/);
   assert.match(formatHistory(s), /unavailable/);
@@ -128,11 +155,14 @@ test("history reads never mutate state and clearly mark unavailable, partial and
     /Current.*complete history.*Previous.*partial history.*Paused by person.*Resume denied: deadline expired/s,
   );
   assert.deepEqual(s, before);
-  Object.assign(s.history!.current.events[0], { code: "secret" });
+  Object.assign(requireEvent(requireHistory(s).current.events, 0), {
+    code: "secret",
+  });
   assert.match(formatHistory(s), /unavailable/);
   assert.doesNotMatch(formatHistory(s), /secret/);
 });
-test("saturated histories protect original pause, latest denial and finish through eviction", () => {
+
+await test("saturated histories protect original pause, latest denial and finish through eviction", () => {
   const state: PersistentState = {};
   let input = 0;
   const boot = "boot";
@@ -158,96 +188,112 @@ test("saturated histories protect original pause, latest denial and finish throu
     executeAction(state, { boot, input, action, note: "secret", now: 5000 });
     for (let i = 0; i < 1000; i++) command("resume");
   }
-  const history = readHistory(state)!;
-  for (const run of [history.current, history.previous!]) {
+  const history = requireReadHistory(state);
+  const previous = history.previous;
+  assert.ok(previous);
+  for (const run of [history.current, previous]) {
     assert.equal(run.events.length, 24);
     assert.equal(run.partial, true);
     assert.ok(Buffer.byteLength(JSON.stringify(run)) <= 6144);
   }
-  assert.equal(history.previous?.events[0].code, "paused:tool");
-  assert.equal(
-    history.previous?.events.at(-1)?.code,
-    "resume:round limit reached",
-  );
-  assert.equal(history.current.events[0].code, "finished:tool");
+  assert.equal(previous.events[0]?.code, "paused:tool");
+  assert.equal(previous.events.at(-1)?.code, "resume:round limit reached");
+  assert.equal(history.current.events[0]?.code, "finished:tool");
   assert.ok(Buffer.byteLength(JSON.stringify(history)) <= 12544);
   assert.doesNotMatch(JSON.stringify(history), /密|🚀|secret/);
   assert.match(formatHistory(state), /partial history/);
 });
 
-test("checkpoint overhead compares the same whole-value writes with history omitted", (t) => {
+function runSaturatedCheckpointSteps(
+  s: PersistentState,
+  req: { boot: string; input: number; now: number },
+  nextTask: () => number,
+  sample: () => void,
+) {
+  for (let i = 0; i < 30; i++) {
+    const task = nextTask();
+    executeAction(s, {
+      ...req,
+      action: "progress",
+      toolTask: Number.MAX_SAFE_INTEGER - (task - 1),
+      note: `${"密".repeat(3999)}${String(i)}`,
+    });
+    sample();
+    prepareRequest(s, { ...req, task, text: undefined });
+    sample();
+  }
+}
+
+function runBaselineCheckpointSteps(
+  s: PersistentState,
+  req: { boot: string; input: number; now: number },
+  nextTask: () => number,
+  sample: () => void,
+) {
+  executeAction(s, { ...req, action: "progress", toolTask: 2, note: "built" });
+  sample();
+  const firstTurn = nextTask();
+  prepareRequest(s, { ...req, task: firstTurn, text: undefined });
+  sample();
+  settleTurn(s, { ...req, task: firstTurn, stopReason: "stop", text: "built" });
+  sample();
+  prepareRequest(s, { ...req, task: nextTask(), text: undefined });
+  sample();
+  executeAction(s, { ...req, action: "finish", note: "tests passed" });
+  sample();
+}
+
+function measureCheckpointOverhead(saturated: boolean) {
   const size = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
+  const s: PersistentState = {};
+  let baseline = 0;
+  let total = 0;
+  let peak = 0;
+  let writes = 0;
+  let task = 0;
+  const sample = () => {
+    const { history, ...without } = s;
+    assert.ok(history);
+    baseline += size(without);
+    total += size(s);
+    writes++;
+    peak = Math.max(peak, size(s) - size(without));
+  };
+  const inputs = saturated ? 2 : 1;
+  for (let input = 1; input <= inputs; input++) {
+    const now = saturated ? 8_000_000_000_000_000 : 1_800_000_000_000;
+    const req = { boot: "boot", input, now };
+    prepareRequest(s, {
+      ...req,
+      task: ++task,
+      text: "!persist [50 5] verify build",
+    });
+    sample();
+    if (saturated) runSaturatedCheckpointSteps(s, req, () => ++task, sample);
+    else runBaselineCheckpointSteps(s, req, () => ++task, sample);
+  }
+  const finalHistory = requireHistory(s);
+  return {
+    saturated,
+    writes,
+    baseline,
+    total,
+    peak,
+    final: size(s),
+    current: size(finalHistory.current),
+    history: size(finalHistory),
+  };
+}
+
+await test("checkpoint overhead compares the same whole-value writes with history omitted", (t) => {
   for (const saturated of [false, true]) {
-    const s: PersistentState = {};
-    let baseline = 0,
-      total = 0,
-      peak = 0,
-      writes = 0;
-    function sample() {
-      const { history, ...without } = s;
-      assert.ok(history);
-      baseline += size(without);
-      total += size(s);
-      writes++;
-      peak = Math.max(peak, size(s) - size(without));
-    }
-    let task = 0;
-    for (let input = 1; input <= (saturated ? 2 : 1); input++) {
-      const now = saturated ? 8000000000000000 : 1800000000000;
-      const req = { boot: "boot", input, now };
-      prepareRequest(s, {
-        ...req,
-        task: ++task,
-        text: "!persist [50 5] verify build",
-      });
-      sample();
-      if (saturated) {
-        for (let i = 0; i < 30; i++) {
-          executeAction(s, {
-            ...req,
-            action: "progress",
-            toolTask: Number.MAX_SAFE_INTEGER - task,
-            note: "密".repeat(3999) + i,
-          });
-          sample();
-          prepareRequest(s, { ...req, task: ++task, text: undefined });
-          sample();
-        }
-      } else {
-        executeAction(s, {
-          ...req,
-          action: "progress",
-          toolTask: 2,
-          note: "built",
-        });
-        sample();
-        prepareRequest(s, { ...req, task: ++task, text: undefined });
-        sample();
-        settleTurn(s, { ...req, task, stopReason: "stop", text: "built" });
-        sample();
-        prepareRequest(s, { ...req, task: ++task, text: undefined });
-        sample();
-        executeAction(s, { ...req, action: "finish", note: "tests passed" });
-        sample();
-      }
-    }
-    assert.ok(peak <= 12555);
-    t.diagnostic(
-      JSON.stringify({
-        saturated,
-        writes,
-        baseline,
-        total,
-        peak,
-        final: size(s),
-        current: size(s.history!.current),
-        history: size(s.history),
-      }),
-    );
+    const summary = measureCheckpointOverhead(saturated);
+    assert.ok(summary.peak <= 12555);
+    t.diagnostic(JSON.stringify(summary));
   }
 });
 
-test("contradictory terminal receipts and missing start records cannot claim complete coverage", () => {
+await test("contradictory terminal receipts and missing start records cannot claim complete coverage", () => {
   const state: PersistentState = {};
   prepareRequest(state, {
     input: 1,
@@ -256,14 +302,15 @@ test("contradictory terminal receipts and missing start records cannot claim com
     text: "!persist work",
     now: 0,
   });
-  const events = state.history!.current.events;
-  events.push({ ...events[0], code: "finished:tool" });
+  const events = requireHistory(state).current.events;
+  events.push({ ...requireEvent(events, 0), code: "finished:tool" });
   assert.equal(readHistory(state), undefined);
   events.length = 0;
   assert.equal(readHistory(state), undefined);
 });
-test("no-op preparation and rejected actions leave unavailable history untouched until a receipt", () => {
-  for (const shape of ["absent", "inconsistent", "future"]) {
+
+await test("no-op preparation and rejected actions leave unavailable history untouched until a receipt", () => {
+  for (const shape of ["absent", "inconsistent", "future"] as const) {
     const state = legacy();
     if (shape === "inconsistent") {
       executeAction(state, {
@@ -273,7 +320,7 @@ test("no-op preparation and rejected actions leave unavailable history untouched
         note: "first",
         now: 2,
       });
-      state.history!.current.deadline++;
+      requireHistory(state).current.deadline++;
     }
     if (shape === "future") Object.assign(state, { history: { schema: 2 } });
     const before = structuredClone(state.history);
@@ -308,7 +355,8 @@ test("no-op preparation and rejected actions leave unavailable history untouched
     );
   }
 });
-test("status and ordinary preparation do not discard orphaned history or adopt a legacy paused run", () => {
+
+await test("status and ordinary preparation do not discard orphaned history or adopt a legacy paused run", () => {
   const orphan: PersistentState = {};
   Object.assign(orphan, { history: { schema: 2 } });
   prepareRequest(orphan, {
@@ -337,7 +385,8 @@ test("status and ordinary preparation do not discard orphaned history or adopt a
   });
   assert.equal(paused.history, undefined);
 });
-test("a blank action alone does not adopt a history", () => {
+
+await test("a blank action alone does not adopt a history", () => {
   const state = legacy();
   executeAction(state, {
     boot: "boot",
@@ -348,8 +397,9 @@ test("a blank action alone does not adopt a history", () => {
   });
   assert.equal(state.history, undefined);
 });
+
 for (const counters of [{ round: 2 }, { completedRounds: 1 }])
-  test(
+  await test(
     "reject events ahead of the run header: " + JSON.stringify(counters),
     () => {
       const state = legacy();
@@ -358,24 +408,29 @@ for (const counters of [{ round: 2 }, { completedRounds: 1 }])
       history.record("workPrepared:person");
       history.record("checkpoint", 1);
       history.save();
-      Object.assign(state.history!.current.events.at(-1)!, counters);
+      Object.assign(
+        requireEvent(requireHistory(state).current.events, -1),
+        counters,
+      );
       assert.match(formatHistory(state), /unavailable/);
       assert.equal(readHistory(state), undefined);
     },
   );
-test("reject regressing counters and complete timelines that lose the latest decision", () => {
+
+await test("reject regressing counters and complete timelines that lose the latest decision", () => {
   const s: PersistentState = {};
   const req = { boot: "boot", input: 1, task: 1, now: 1 };
   prepareRequest(s, { ...req, text: "!persist task" });
   settleTurn(s, { ...req, text: "working", stopReason: "stop" });
   prepareRequest(s, { ...req, task: 2, text: undefined });
-  const events = s.history!.current.events;
-  events.splice(2, 0, { ...events[0], code: "checkpoint" });
+  const events = requireHistory(s).current.events;
+  events.splice(2, 0, { ...requireEvent(events, 0), code: "checkpoint" });
   assert.equal(readHistory(s), undefined);
   events.splice(1);
   assert.equal(readHistory(s), undefined);
 });
-test("a complete paused history needs a matching pause after the last successful resume", () => {
+
+await test("a complete paused history needs a matching pause after the last successful resume", () => {
   const s: PersistentState = {};
   for (const [i, command] of ["task", "pause", "resume", "pause"].entries()) {
     prepareRequest(s, {
@@ -387,13 +442,14 @@ test("a complete paused history needs a matching pause after the last successful
     });
   }
   assert.equal(readHistory(s)?.current.partial, false);
-  const events = s.history!.current.events;
-  events.at(-1)!.code = "interrupted:new input";
+  const events = requireHistory(s).current.events;
+  requireEvent(events, -1).code = "interrupted:new input";
   assert.equal(readHistory(s), undefined);
   events.pop();
   assert.equal(readHistory(s), undefined);
 });
-test("a missing pause cannot claim complete coverage, but partial legacy coverage is valid", () => {
+
+await test("a missing pause cannot claim complete coverage, but partial legacy coverage is valid", () => {
   const s: PersistentState = {};
   prepareRequest(s, {
     boot: "boot",
@@ -409,12 +465,13 @@ test("a missing pause cannot claim complete coverage, but partial legacy coverag
     text: "!persist pause",
     now: 2,
   });
-  s.history!.current.events.pop();
+  requireHistory(s).current.events.pop();
   assert.match(formatHistory(s), /unavailable/);
-  s.history!.current.partial = true;
+  requireHistory(s).current.partial = true;
   assert.match(formatHistory(s), /partial history/);
 });
-test("malformed authoritative lastResume is not equivalent to an absent attempt", () => {
+
+await test("malformed authoritative lastResume is not equivalent to an absent attempt", () => {
   const s: PersistentState = {};
   prepareRequest(s, {
     boot: "boot",
@@ -430,6 +487,7 @@ test("malformed authoritative lastResume is not equivalent to an absent attempt"
     assert.match(formatHistory(s), /unavailable/);
   }
 });
+
 const firstRequest = {
   boot: "boot",
   input: 1,
@@ -437,13 +495,15 @@ const firstRequest = {
   now: 1,
   text: "!persist task",
 };
+
 function startedRun(): PersistentState {
   const state: PersistentState = {};
   prepareRequest(state, firstRequest);
   return state;
 }
+
 for (const action of ["finish", "stop"] as const)
-  test(
+  await test(
     "complete history rejects work after " +
       action +
       " but permits denied resumes",
@@ -458,36 +518,43 @@ for (const action of ["finish", "stop"] as const)
         text: "!persist resume",
       });
       assert.equal(readHistory(state)?.current.partial, false);
-      const events = state.history!.current.events;
-      events.push({ ...events.at(-1)!, code: "checkpoint" });
+      const events = requireHistory(state).current.events;
+      events.push({ ...requireEvent(events, -1), code: "checkpoint" });
       assert.equal(readHistory(state), undefined);
     },
   );
-test("an active history cannot end with an unresolved pause", () => {
+
+await test("an active history cannot end with an unresolved pause", () => {
   const state = startedRun();
-  const events = state.history!.current.events;
-  events.push({ ...events[0], code: "paused:person" });
+  const events = requireHistory(state).current.events;
+  events.push({ ...requireEvent(events, 0), code: "paused:person" });
   assert.equal(readHistory(state), undefined);
 });
-test("automatic preparation needs adjacent request evidence unless history is partial", () => {
+
+await test("automatic preparation needs adjacent request evidence unless history is partial", () => {
   const state = startedRun();
   settleTurn(state, { ...firstRequest, stopReason: "stop", text: "more" });
   prepareRequest(state, { ...firstRequest, task: 2, text: undefined });
-  const run = state.history!.current;
+  const run = requireHistory(state).current;
   assert.equal(run.events.at(-1)?.code, "workPrepared:automatic");
   run.events.splice(1, 1);
   assert.equal(readHistory(state), undefined);
   run.partial = true;
   assert.ok(readHistory(state));
 });
-test("a request cannot target a round beyond the header even before another receipt", () => {
+
+await test("a request cannot target a round beyond the header even before another receipt", () => {
   const state = startedRun();
   executeAction(state, { ...firstRequest, action: "finish", note: "done" });
-  const events = state.history!.current.events;
-  events.splice(1, 0, { ...events[1], code: "continueRequested" });
+  const events = requireHistory(state).current.events;
+  events.splice(1, 0, {
+    ...requireEvent(events, 1),
+    code: "continueRequested",
+  });
   assert.equal(readHistory(state), undefined);
 });
-test("malformed authoritative resume metadata omits optional history without blocking settlement", () => {
+
+await test("malformed authoritative resume metadata omits optional history without blocking settlement", () => {
   for (const lastResume of [null, false, 0, "", {}, []]) {
     const state = startedRun();
     Object.assign(state, { lastResume });
@@ -503,8 +570,8 @@ test("malformed authoritative resume metadata omits optional history without blo
       stopReason: "stop",
       text: "DONE: verified",
     });
-    assert.equal(state.run?.status, "done");
-    assert.equal(state.run?.completedRounds, 1);
+    assert.equal(state.run.status, "done");
+    assert.equal(state.run.completedRounds, 1);
     assert.equal(state.history, undefined);
     assert.equal(state.lastResume, lastResume);
     prepareRequest(state, {

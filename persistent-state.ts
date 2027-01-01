@@ -143,6 +143,16 @@ function pauseForBudget(
   pauseRun(s, "budget", "budget exhausted");
 }
 
+function pauseByPerson(s: PersistentState, history: Observer) {
+  if (s.run?.status === "active") history.record("paused:person");
+  pauseRun(s, "user", "Paused by user.");
+}
+
+function interruptByInput(s: PersistentState, history: Observer) {
+  if (s.run?.status === "active") history.record("interrupted:new input");
+  pauseRun(s, "interrupted", "Interrupted by new input.");
+}
+
 function startRun(
   s: PersistentState,
   command: Extract<PersistentCommand, { action: "start" }>,
@@ -235,16 +245,14 @@ function applyCommand(
       s.report = "status";
       return;
     case "pause":
-      if (s.run?.status === "active") history.record("paused:person");
-      pauseRun(s, "user", "Paused by user.");
+      pauseByPerson(s, history);
       s.report = "status";
       return;
     case "status":
       s.report = "status";
       return;
     case "invalid":
-      if (s.run?.status === "active") history.record("interrupted:new input");
-      pauseRun(s, "interrupted", "Interrupted by new input.");
+      interruptByInput(s, history);
       s.report = command.reason;
       return;
   }
@@ -269,8 +277,7 @@ function applyInput(
   delete s.report;
   const command = text === undefined ? undefined : parsePersistentCommand(text);
   if (!command) {
-    if (s.run?.status === "active") history.record("interrupted:new input");
-    pauseRun(s, "interrupted", "Interrupted by new input.");
+    interruptByInput(s, history);
     return;
   }
   applyCommand(s, command, now, history);
@@ -322,6 +329,25 @@ function applyAction(
   run.note = value;
 }
 
+function migrateLegacyNotice(s: PersistentState) {
+  if (s.notice === undefined) return;
+  s.report = "status";
+  delete s.notice;
+}
+
+function syncRequestInput(
+  s: PersistentState,
+  req: { input: number; boot: string; text: string | undefined; now: number },
+  history: Observer,
+): boolean {
+  const previous = s.input;
+  const restarted = s.boot !== req.boot && s.run?.status === "active";
+  if (previous !== req.input || s.boot !== req.boot)
+    applyInput(s, req.input, req.boot, req.text, req.now, history);
+  if (restarted && previous === req.input) s.report = "restart";
+  return previous === req.input;
+}
+
 export function prepareRequest(
   s: PersistentState,
   req: {
@@ -334,19 +360,12 @@ export function prepareRequest(
 ): string | undefined {
   const history = observeHistory(s, req.now);
   const oldRun = s.run;
-  if (s.notice !== undefined) {
-    s.report = "status";
-    delete s.notice;
-  }
-  const previous = s.input;
-  const restarted = s.boot !== req.boot && s.run?.status === "active";
-  if (previous !== req.input || s.boot !== req.boot)
-    applyInput(s, req.input, req.boot, req.text, req.now, history);
-  if (restarted && previous === req.input) s.report = "restart";
+  migrateLegacyNotice(s);
+  const sameInput = syncRequestInput(s, req, history);
   const started = s.run?.roundStarted;
   beginRequest(s, req.task, req.now, history);
   if (!started && s.run?.roundStarted) {
-    history.prepared(oldRun !== s.run, previous === req.input);
+    history.prepared(oldRun !== s.run, sameInput);
   }
   history.save();
   return formatPrompt(s, req.now);
@@ -503,14 +522,39 @@ function preservesQueuedCommand(nextText: string | undefined): boolean {
   return action === "status" || action === "pause" || action === "resume";
 }
 
+function recordRunInterruption(
+  s: PersistentState,
+  now: number | undefined,
+  code: ReturnType<typeof runEndCode>,
+  note: string,
+) {
+  const history = observeHistory(s, now ?? Date.now());
+  history.record(code);
+  pauseRun(s, "interrupted", note);
+  history.save();
+}
+
+function deferQueuedCut(
+  s: PersistentState,
+  now: number | undefined,
+  cut: string | undefined,
+) {
+  if (cut === undefined) return;
+  const history = observeHistory(s, now ?? Date.now());
+  history.deferredCut(cut);
+  history.save();
+}
+
 /** Pause an active run when Durable ends it without taking our continuation. */
 export function handleRunEnd(s: PersistentState, req: RunEndRequest) {
   if (s.task !== req.task || s.run?.status !== "active") return;
   if (req.kind === "unanswered") {
-    const history = observeHistory(s, req.now ?? Date.now());
-    history.record(runEndCode("unanswered", false, req.reason));
-    pauseRun(s, "interrupted", `Run ended: ${req.reason}`);
-    history.save();
+    recordRunInterruption(
+      s,
+      req.now,
+      runEndCode("unanswered", false, req.reason),
+      `Run ended: ${req.reason}`,
+    );
     return;
   }
   const queued = req.nextInput !== undefined && req.nextInput !== s.input;
@@ -518,15 +562,13 @@ export function handleRunEnd(s: PersistentState, req: RunEndRequest) {
   // Let the placed command own the transition. A synthetic pause
   // would mask a user pause or let resume reset active guardrails.
   if (queued && preservesQueuedCommand(req.nextText)) {
-    if (req.cut !== undefined) {
-      const history = observeHistory(s, req.now ?? Date.now());
-      history.deferredCut(req.cut);
-      history.save();
-    }
+    deferQueuedCut(s, req.now, req.cut);
     return;
   }
-  const history = observeHistory(s, req.now ?? Date.now());
-  history.record(runEndCode("answered", queued, undefined, req.cut));
-  pauseRun(s, "interrupted", "Continuation interrupted.");
-  history.save();
+  recordRunInterruption(
+    s,
+    req.now,
+    runEndCode("answered", queued, undefined, req.cut),
+    "Continuation interrupted.",
+  );
 }

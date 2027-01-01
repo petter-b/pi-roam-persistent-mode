@@ -14,12 +14,12 @@ This design investigation supplied the contrasting case: after two ordinary repo
 
 Add optional, bounded metadata to `PersistentState` in `worker.ts`'s existing `PersistentDoc`. Record observations in the **same transaction** as the decisions they describe. Offer one on-demand, read-only `persistent_history` tool with plain text output. Leave ordinary snapshots, injected prompts, commands, budgets and recovery rules unchanged. History never drives a decision.
 
-| Alternative | Why not now |
-| --- | --- |
-| Infer events from cards or scan Durable entries | Cannot reliably recover denied actions or distinguish a requested continuation from one taken. Requires reading unrelated content. |
-| Enable Durable `rewindable` history | As-of state reads are not semantic events. They retain more state than needed and do not provide this retention policy. |
-| Separate latest-only document | Can still commit atomically, but requires coordinating two documents and recovery. Revisit only if full checkpoint writes prove expensive. |
-| Only add a finish time and a continuation count | Cheap, but loses the order of interruption, denial and replacement. |
+| Alternative                                     | Why not now                                                                                                                                |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Infer events from cards or scan Durable entries | Cannot reliably recover denied actions or distinguish a requested continuation from one taken. Requires reading unrelated content.         |
+| Enable Durable `rewindable` history             | As-of state reads are not semantic events. They retain more state than needed and do not provide this retention policy.                    |
+| Separate latest-only document                   | Can still commit atomically, but requires coordinating two documents and recovery. Revisit only if full checkpoint writes prove expensive. |
+| Only add a finish time and a continuation count | Cheap, but loses the order of interruption, denial and replacement.                                                                        |
 
 No event sourcing, external database, transcript writes, scheduler, export, settings panel, cost accounting or live controls. Don't add `!persist history`: older parsers treat that as a **new objective**. No command migration for a read feature.
 
@@ -27,14 +27,14 @@ No event sourcing, external database, transcript writes, scheduler, export, sett
 
 Keep document kind, conversation scope, `history: latest`, `fork: initial` and whole-value checkpoint policy. Additive document-v1 field `history` (independently marked `schema: 1`):
 
-| Field | Meaning |
-| --- | --- |
-| `history.current`, `history.previous?` | At most two run records; current includes paused and terminal runs. A valid start discards previous, moves current to previous and creates a new current. No archive can resume. |
-| Run `started`, `deadline`, `maxRounds` | Epoch milliseconds and original round cap. Never use timestamps as unique IDs. |
-| Run `status`, `round`, `completedRounds`, `pauseReason?` | Latest observed state after the decision. Retain the old state at replacement, not a fictional stop. Previous means superseded, even if its last status was active. |
-| Terminal receipt | Retain the finish or stop event through eviction. Legacy terminal states may lack this receipt. |
-| Run `partial`, `events[]`, `lastResume?` | Mark partial for adoption, recovery gaps or eviction. Array order is commit order, then transition order within a commit. Never sort by clock. |
-| Event `at`, `code`, `round`, `completedRounds`, `toolTask?` | Epoch ms, fixed vocabulary below, counters at observation, optional enum qualifiers and internal numeric Durable tool task ID for checkpoint retries. No arbitrary payload. |
+| Field                                                       | Meaning                                                                                                                                                                          |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `history.current`, `history.previous?`                      | At most two run records; current includes paused and terminal runs. A valid start discards previous, moves current to previous and creates a new current. No archive can resume. |
+| Run `started`, `deadline`, `maxRounds`                      | Epoch milliseconds and original round cap. Never use timestamps as unique IDs.                                                                                                   |
+| Run `status`, `round`, `completedRounds`, `pauseReason?`    | Latest observed state after the decision. Retain the old state at replacement, not a fictional stop. Previous means superseded, even if its last status was active.              |
+| Terminal receipt                                            | Retain the finish or stop event through eviction. Legacy terminal states may lack this receipt.                                                                                  |
+| Run `partial`, `events[]`, `lastResume?`                    | Mark partial for adoption, recovery gaps or eviction. Array order is commit order, then transition order within a commit. Never sort by clock.                                   |
+| Event `at`, `code`, `round`, `completedRounds`, `toolTask?` | Epoch ms, fixed vocabulary below, counters at observation, optional enum qualifiers and internal numeric Durable tool task ID for checkpoint retries. No arbitrary payload.      |
 
 Use the run header as the start record. Keep **at most 24 events per run**, with an additional **6,144 UTF-8 byte limit per serialized run record** including its header (compact JSON). Protect terminal receipts, the latest pause and latest resume rows; remove the oldest other whole events until both limits hold; set `partial` before the final size check. Bound the full history field to **12,544 bytes** including wrapper. Validate finite, representable times, safe integer IDs, counters and enum membership; omit invalid optional history rather than reject an otherwise valid lifecycle transition. Never allocate a log proportional to the transcript. These are product limits, not Pi Roam quotas. Two runs cover the observed replacement; 24 rows cover roughly eight rounds with a checkpoint and two continuation observations each. A busy 50-round run will lose detail. Show that loss explicitly.
 
@@ -44,17 +44,17 @@ Use the run header as the start record. Keep **at most 24 events per run**, with
 
 Keep the decision in `persistent-state.ts`. A small history module owns rotation, enum projection, validation, trimming and read formatting. Call it **after existing guards**, at the decision site, not by comparing before/after snapshots: a refusal may leave status unchanged. Supply the harness clock from the worker, including run-end paths; preserve the existing tool clock for status; use one sampled time per decision. Times are observations, not proof of when a person clicked or an external job finished.
 
-| Observation | Record exactly this |
-| --- | --- |
-| Start | Rotate once on a fresh accepted start. Preserve any restart or interruption already observed for the old run. No rotation for malformed commands, stale input, status or resume. |
-| Checkpoint | `checkpoint` on accepted nonblank progress. Record occurrence, not text. Distinct tool tasks count separately even with identical notes. |
-| Normal work yield | After charging the round and checking failure, repetition and budget, record `continueRequested` only when returning the next work prompt. Use the completed round number before increment; target is that number plus one. |
-| First preparation of next work | On the existing `roundStarted` false-to-true edge, record `workPrepared` including the initial person start. Source `automatic` only for a matching pending work request with unchanged placed input, no intervening report, pause or restart. Otherwise `person`, `afterReport`, `resume` or `unknown`. Not proof of a model response or successful work. |
-| Report turn | A queued status or redundant resume can displace continuation. Record `reportReturn` when report settlement returns a prompt for the pending round; no round charged, no new automatic request. A post-tool generation is not a new round. |
-| Pause | `paused` with the existing reason `user`, `blocked`, `interrupted`, `restart`, `failure`, `repetition` or `budget`. For interruptions distinguish new input, non-normal yield, unanswered run end and displaced continuation. Use a code suffix for an allowlisted Durable reason such as `aborted` for unanswered ends, or the budget limit for budget pauses; map unfamiliar codes to `unknown`. Never infer a person pressed Stop. |
-| Resume | `resume` once per processed person command, with the exact v0.2.0 outcome: `resumed`, `already active`, `done`, `stopped`, `deadline expired`, `round limit reached` or `invalid round count`. Preserve original pause on denial. With no run, keep `no objective` in existing `lastResume` only; do not invent a run. |
-| Budget | Qualify a budget pause with the existing `budgetLimit` result. Expiry while already paused is observed on denied resume, not a second pause. No timer or synthetic event at the deadline. Respect existing precedence and allow in-flight work to settle. |
-| Terminal | `finished` on accepted evidence, `stopped` on explicit stop. Source `tool`, `marker` or `person` as applicable. Empty `DONE:` follows the existing blocked-pause path. Record a terminal time once. |
+| Observation                    | Record exactly this                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start                          | Rotate once on a fresh accepted start. Preserve any restart or interruption already observed for the old run. No rotation for malformed commands, stale input, status or resume.                                                                                                                                                                                                                                                      |
+| Checkpoint                     | `checkpoint` on accepted nonblank progress. Record occurrence, not text. Distinct tool tasks count separately even with identical notes.                                                                                                                                                                                                                                                                                              |
+| Normal work yield              | After charging the round and checking failure, repetition and budget, record `continueRequested` only when returning the next work prompt. Use the completed round number before increment; target is that number plus one.                                                                                                                                                                                                           |
+| First preparation of next work | On the existing `roundStarted` false-to-true edge, record `workPrepared` including the initial person start. Source `automatic` only for a matching pending work request with unchanged placed input, no intervening report, pause or restart. Otherwise `person`, `afterReport`, `resume` or `unknown`. Not proof of a model response or successful work.                                                                            |
+| Report turn                    | A queued status or redundant resume can displace continuation. Record `reportReturn` when report settlement returns a prompt for the pending round; no round charged, no new automatic request. A post-tool generation is not a new round.                                                                                                                                                                                            |
+| Pause                          | `paused` with the existing reason `user`, `blocked`, `interrupted`, `restart`, `failure`, `repetition` or `budget`. For interruptions distinguish new input, non-normal yield, unanswered run end and displaced continuation. Use a code suffix for an allowlisted Durable reason such as `aborted` for unanswered ends, or the budget limit for budget pauses; map unfamiliar codes to `unknown`. Never infer a person pressed Stop. |
+| Resume                         | `resume` once per processed person command, with the exact v0.2.0 outcome: `resumed`, `already active`, `done`, `stopped`, `deadline expired`, `round limit reached` or `invalid round count`. Preserve original pause on denial. With no run, keep `no objective` in existing `lastResume` only; do not invent a run.                                                                                                                |
+| Budget                         | Qualify a budget pause with the existing `budgetLimit` result. Expiry while already paused is observed on denied resume, not a second pause. No timer or synthetic event at the deadline. Respect existing precedence and allow in-flight work to settle.                                                                                                                                                                             |
+| Terminal                       | `finished` on accepted evidence, `stopped` on explicit stop. Source `tool`, `marker` or `person` as applicable. Empty `DONE:` follows the existing blocked-pause path. Record a terminal time once.                                                                                                                                                                                                                                   |
 
 ### Closed contract
 
@@ -106,10 +106,10 @@ Without intervening input the second example instead ends with “Round 2 prepar
 
 Run `npm test` to reproduce the “checkpoint overhead” diagnostics in `run-history.test.ts`. After each simulated whole-value write, measure compact JSON with `Buffer.byteLength` (UTF-8). Compare the same state with only the history property removed. Include generation task changes without new events.
 
-| Fixture | Writes | Total bytes without / with history | Ratio | Peak added bytes | Final current / history bytes |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Two rounds, checkpoint and finish | 6 | 1,785 / 4,322 | 2.42× | 591 | 557 / 580 |
-| Two runs, 30 checkpoints each, large task IDs and multibyte notes | 122 | 1,475,122 / 1,848,573 | 1.25× | 5,272 | 2,613 / 5,261 |
+| Fixture                                                           | Writes | Total bytes without / with history | Ratio | Peak added bytes | Final current / history bytes |
+| ----------------------------------------------------------------- | -----: | ---------------------------------: | ----: | ---------------: | ----------------------------: |
+| Two rounds, checkpoint and finish                                 |      6 |                      1,785 / 4,322 | 2.42× |              591 |                     557 / 580 |
+| Two runs, 30 checkpoints each, large task IDs and multibyte notes |    122 |              1,475,122 / 1,848,573 | 1.25× |            5,272 |                 2,613 / 5,261 |
 
 The second fixture saturates both event arrays, not the byte cap. Two 6,144-byte records plus the fixed 35-byte wrapper and 11-byte property overhead would add at most 12,334 bytes. The event vocabulary currently limits actual sizes further. Neither the ratios nor the upper bound measure disk usage, actual commit counts or latency.
 

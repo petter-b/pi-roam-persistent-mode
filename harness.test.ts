@@ -275,7 +275,7 @@ await test("native Stop pauses the durable run", {
   const state = await harness.snapshot(PersistentDoc, root.id, ctx);
   assert.equal(state?.run?.status, "paused");
   assert.equal(
-    state?.history?.current.events.at(-1)?.code,
+    state.history?.current.events.at(-1)?.code,
     "unanswered:aborted",
   );
 });
@@ -311,7 +311,7 @@ await test("a cold reopen preserves progress and pauses a previously active chec
       await second.harness.snapshot(PersistentDoc, second.root.id, ctx)
     )?.history;
     assert.equal(history?.current.partial, true);
-    assert.equal(history?.current.events.at(-1)?.code, "paused:restart");
+    assert.equal(history.current.events.at(-1)?.code, "paused:restart");
     assert.equal(snapshot?.progress, "built");
     assert.equal(snapshot.status, "paused");
     assert.match(snapshot.note, /restart/i);
@@ -657,7 +657,7 @@ await test("malformed start preserves a paused run and status exposes a denied r
   assert.ok(typeof observedAt === "string");
   assert.equal(record["remainingMs"], paused.deadline - Date.parse(observedAt));
 });
-test("queued ordinary input displaces a requested continuation before preparation", async (t) => {
+await test("queued ordinary input displaces a requested continuation before preparation", async (t) => {
   let placed!: Promise<unknown>;
   const { send, submit, harness, root } = await session(t, [
     async () => {
@@ -674,9 +674,10 @@ test("queued ordinary input displaces a requested continuation before preparatio
     history?.current.events.map((e) => e.code),
     ["workPrepared:person", "continueRequested", "interrupted:queued input"],
   );
-  assert.equal(history?.current.completedRounds, 1);
+  assert.equal(history.current.completedRounds, 1);
 });
-test("persistent_history projects receipts without disclosing notes or changing the terminal run", async (t) => {
+
+await test("persistent_history projects receipts without disclosing notes or changing the terminal run", async (t) => {
   const { send, harness, root } = await session(t, [
     call("progress", "secret progress"),
     call("finish", "secret evidence"),
