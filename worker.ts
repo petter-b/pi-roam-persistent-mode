@@ -49,12 +49,22 @@ export const PersistentDoc = defineDoc<PersistentState>({
   checkpointWhen: () => true,
 });
 
+function isPersonInputEntry(
+  entry: EntryRecord | undefined,
+): entry is EntryRecord {
+  return (
+    entry !== undefined &&
+    entry.kind === INPUT_ENTRY &&
+    inputAuthor(entry)?.kind === "person"
+  );
+}
+
 /** Don't parse chat digests, expanded mentions, agent messages or plugin-drawn input. */
-function personCommand(entry: EntryRecord | undefined) {
-  if (entry?.kind !== INPUT_ENTRY || inputAuthor(entry)?.kind !== "person")
-    return;
+function personCommand(entry: EntryRecord | undefined): string | undefined {
+  if (!isPersonInputEntry(entry)) return undefined;
   const message = entry.model?.[0];
-  if (message?.role !== "user" || typeof message.content === "string") return;
+  if (message?.role !== "user" || typeof message.content === "string")
+    return undefined;
   const [part] = saidParts(message.content, entry);
   return part?.type === "text" ? part.text : undefined;
 }
@@ -62,11 +72,20 @@ function personCommand(entry: EntryRecord | undefined) {
 async function currentInput(tx: Tx) {
   const live = (await tx.doc(LiveDoc, root)).run;
   const id = live?.inputs.at(-1);
-  if (id === undefined) return;
+  if (id === undefined) return undefined;
   const submission = await tx.submission(id);
   if (submission?.type === "input" && submission.status === "placed")
     return submission.entry;
-  return;
+  return undefined;
+}
+
+async function readQueuedInput(tx: Tx, previousInput: number | undefined) {
+  const nextInput = await currentInput(tx);
+  const nextText =
+    nextInput !== undefined && nextInput !== previousInput
+      ? personCommand(await tx.entry(nextInput))
+      : undefined;
+  return { nextInput, nextText };
 }
 
 function persistentTools(boot: string) {
@@ -137,10 +156,10 @@ export function createPersistentExtension(
     hooks: [
       hook(GenerationTask, {
         async beforeRequest(request, api, ctx) {
-          if (api.conversationId !== root) return;
+          if (api.conversationId !== root) return undefined;
           const content = await getHarness()?.commit(async (tx) => {
             const input = await currentInput(tx);
-            if (input === undefined) return;
+            if (input === undefined) return undefined;
             const s = await tx.doc(PersistentDoc, root);
             return prepareRequest(s, {
               input,
@@ -160,7 +179,7 @@ export function createPersistentExtension(
                 { role: "user", content, timestamp: api.now() },
               ],
             };
-          return;
+          return undefined;
         },
         async afterTools(_assistant, results, api, ctx) {
           if (api.conversationId !== root) return;
@@ -174,10 +193,9 @@ export function createPersistentExtension(
               break;
             }
           }
-          return;
         },
         async onYield(answer, api, ctx) {
-          if (api.conversationId !== root) return;
+          if (api.conversationId !== root) return undefined;
           const text = answer.content
             .filter((c) => c.type === "text")
             .map((c) => c.text)
@@ -185,7 +203,7 @@ export function createPersistentExtension(
             .trim();
           const next = await getHarness()?.commit(async (tx) => {
             const s = await tx.doc(PersistentDoc, root);
-            if (s.run?.status !== "active") return;
+            if (s.run?.status !== "active") return undefined;
             return settleTurn(s, {
               boot,
               input: await currentInput(tx),
@@ -196,23 +214,25 @@ export function createPersistentExtension(
             });
           }, ctx);
           if (next) return { kind: "continue", continue: next };
-          return;
+          return undefined;
         },
         async onRunEnd(end, api, ctx) {
           if (api.conversationId !== root) return;
           await getHarness()?.commit(async (tx) => {
             const s = await tx.doc(PersistentDoc, root);
             if (s.run?.status !== "active" || s.task !== end.taskId) return;
-            const nextInput =
-              end.kind !== "unanswered" ? await currentInput(tx) : undefined;
-            const nextText =
-              nextInput !== undefined && nextInput !== s.input
-                ? personCommand(await tx.entry(nextInput))
-                : undefined;
+            if (end.kind === "unanswered") {
+              handleRunEnd(s, {
+                task: end.taskId,
+                kind: "unanswered",
+                reason: end.reason,
+              });
+              return;
+            }
+            const { nextInput, nextText } = await readQueuedInput(tx, s.input);
             handleRunEnd(s, {
               task: end.taskId,
-              kind: end.kind,
-              reason: end.kind === "unanswered" ? end.reason : undefined,
+              kind: "answered",
               nextInput,
               nextText,
             });

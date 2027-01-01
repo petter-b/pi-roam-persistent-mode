@@ -47,11 +47,15 @@ export type SnapshotRun = {
   completedRounds: number;
 };
 
+type ResumeCard = {
+  outcome: string;
+  attemptedAt: string;
+};
+
 function remainingBudgetMs(deadline: number, now: number) {
   return Math.max(0, deadline - now);
 }
 
-/** Serialize a persistent run snapshot for tool output and transcript cards. */
 export function formatStatusSnapshot(
   run: SnapshotRun | undefined,
   now?: number,
@@ -63,10 +67,11 @@ export function formatStatusSnapshot(
       : "No persistent objective.";
   const snapshot: StatusSnapshot = {
     status: run.status,
-    lastResume,
-    observedAt: now === undefined ? undefined : new Date(now).toISOString(),
-    remainingMs:
-      now === undefined ? undefined : remainingBudgetMs(run.deadline, now),
+    ...(lastResume !== undefined && { lastResume }),
+    ...(now !== undefined && {
+      observedAt: new Date(now).toISOString(),
+      remainingMs: remainingBudgetMs(run.deadline, now),
+    }),
     objective: run.objective,
     round: run.round,
     maxRounds: run.maxRounds,
@@ -74,83 +79,129 @@ export function formatStatusSnapshot(
     deadline: new Date(run.deadline).toISOString(),
     progress: run.progress,
     note: run.note,
-    pauseReason: run.pauseReason,
+    ...(run.pauseReason !== undefined && { pauseReason: run.pauseReason }),
     completedRounds: run.completedRounds,
   };
   return JSON.stringify(snapshot);
 }
 
-/** Read a snapshot from this plugin's tool output; leave errors and old formats to Pi. */
-export function readStatusCard(output: string) {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function parseJsonRecord(output: string): Record<string, unknown> | undefined {
   try {
     const value: unknown = JSON.parse(output);
-    if (!value || typeof value !== "object") return;
-    const {
-      status,
-      round,
-      maxRounds,
-      progress,
-      note,
-      deadline,
-      completedRounds,
-      observedAt,
-      lastResume,
-    } = value as Record<string, unknown>;
-    const attempt = lastResume as Record<string, unknown> | undefined;
-    const resume =
-      attempt &&
-      typeof attempt.outcome === "string" &&
-      typeof attempt.attemptedAt === "string" &&
-      Number.isFinite(Date.parse(attempt.attemptedAt))
-        ? { outcome: attempt.outcome, attemptedAt: attempt.attemptedAt }
-        : undefined;
-    if (
-      status === "No persistent objective." &&
-      resume?.outcome === "no objective"
-    )
-      return { kind: "empty" as const, status, resume };
-    if (
-      typeof status !== "string" ||
-      !(STATUSES as readonly string[]).includes(status) ||
-      typeof round !== "number" ||
-      typeof maxRounds !== "number" ||
-      !Number.isInteger(round) ||
-      !Number.isInteger(maxRounds) ||
-      typeof completedRounds !== "number" ||
-      !Number.isInteger(completedRounds) ||
-      completedRounds < 0 ||
-      completedRounds > round ||
-      (observedAt !== undefined &&
-        (typeof observedAt !== "string" ||
-          !Number.isFinite(Date.parse(observedAt)))) ||
-      round < 1 ||
-      round > maxRounds ||
-      maxRounds > MAX_PERSISTENT_ROUNDS ||
-      typeof progress !== "string" ||
-      typeof note !== "string" ||
-      typeof deadline !== "string" ||
-      !Number.isFinite(Date.parse(deadline))
-    )
-      return;
-    return {
-      kind: "run" as const,
-      status,
-      completedRounds,
-      observedAt,
-      resume,
-      secondsLeft:
-        observedAt === undefined
-          ? undefined
-          : Math.ceil(
-              remainingBudgetMs(Date.parse(deadline), Date.parse(observedAt)) /
-                1000,
-            ),
-      round,
-      maxRounds,
-      deadline,
-      detail: status === "active" ? progress : note,
-    };
+    return isRecord(value) ? value : undefined;
   } catch {
-    return;
+    return undefined;
   }
+}
+
+function isRunStatus(value: unknown): value is RunStatus {
+  return STATUSES.some((status) => status === value);
+}
+
+function parseTimestampMs(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function isWholeNumberInRange(
+  value: unknown,
+  min: number,
+  max: number,
+): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= min &&
+    value <= max
+  );
+}
+
+function readResumeCard(value: unknown): ResumeCard | undefined {
+  if (!isRecord(value)) return undefined;
+  const outcome = value["outcome"];
+  const attemptedAt = value["attemptedAt"];
+  if (typeof outcome !== "string" || typeof attemptedAt !== "string")
+    return undefined;
+  return parseTimestampMs(attemptedAt) === undefined
+    ? undefined
+    : { outcome, attemptedAt };
+}
+
+function readRoundCounts(record: Record<string, unknown>) {
+  const maxRounds = record["maxRounds"];
+  if (!isWholeNumberInRange(maxRounds, 1, MAX_PERSISTENT_ROUNDS))
+    return undefined;
+  const round = record["round"];
+  if (!isWholeNumberInRange(round, 1, maxRounds)) return undefined;
+  const completedRounds = record["completedRounds"];
+  if (!isWholeNumberInRange(completedRounds, 0, round)) return undefined;
+  return { round, maxRounds, completedRounds };
+}
+
+function readObservationWindow(record: Record<string, unknown>) {
+  const deadline = record["deadline"];
+  const deadlineMs = parseTimestampMs(deadline);
+  if (typeof deadline !== "string" || deadlineMs === undefined)
+    return undefined;
+  const observedAt = record["observedAt"];
+  if (observedAt === undefined)
+    return { deadline, observedAt: undefined, secondsLeft: undefined };
+  const observedMs = parseTimestampMs(observedAt);
+  if (typeof observedAt !== "string" || observedMs === undefined)
+    return undefined;
+  return {
+    deadline,
+    observedAt,
+    secondsLeft: Math.ceil(remainingBudgetMs(deadlineMs, observedMs) / 1000),
+  };
+}
+
+function readRunStatusCard(
+  record: Record<string, unknown>,
+  resume: ResumeCard | undefined,
+) {
+  const status = record["status"];
+  const counts = readRoundCounts(record);
+  const timing = readObservationWindow(record);
+  const progress = record["progress"];
+  const note = record["note"];
+  if (
+    !isRunStatus(status) ||
+    !counts ||
+    !timing ||
+    typeof progress !== "string" ||
+    typeof note !== "string"
+  )
+    return undefined;
+  return {
+    kind: "run" as const,
+    status,
+    completedRounds: counts.completedRounds,
+    observedAt: timing.observedAt,
+    resume,
+    secondsLeft: timing.secondsLeft,
+    round: counts.round,
+    maxRounds: counts.maxRounds,
+    deadline: timing.deadline,
+    detail: status === "active" ? progress : note,
+  };
+}
+
+/** Read a snapshot from this plugin's tool output; leave errors and old formats to Pi. */
+export function readStatusCard(output: string) {
+  const record = parseJsonRecord(output);
+  if (!record) return undefined;
+  const status = record["status"];
+  const resume = readResumeCard(record["lastResume"]);
+  if (
+    status === "No persistent objective." &&
+    resume?.outcome === "no objective"
+  )
+    return { kind: "empty" as const, status, resume };
+  return readRunStatusCard(record, resume);
 }

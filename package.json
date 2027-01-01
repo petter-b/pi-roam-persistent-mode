@@ -4,13 +4,18 @@
     "@earendil-works/pi-ai": "^1.12.0",
     "@earendil-works/pi-durable": "^1.12.0",
     "@earendil-works/pi-roam": "^1.12.0",
-    "@types/node": "^26.6.12",
+    "@types/node": "26.6.12",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
     "esbuild": "^0.28.2",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "typescript": "^7.1.2"
+    "typescript": "npm:@typescript/typescript6@6.0.2",
+    "@biomejs/biome": "2.6.12",
+    "@eslint/js": "10.0.1",
+    "@typescript/native": "npm:typescript@7.1.2",
+    "eslint": "10.17.0",
+    "typescript-eslint": "8.79.0"
   },
   "name": "pi-roam-persistent-mode",
   "version": "0.2.0",
@@ -22,8 +27,13 @@
     "@earendil-works/pi-roam": "^1.12.0"
   },
   "scripts": {
-    "check": "tsc && pi-roam plugin check",
-    "test": "node --import @earendil-works/pi-roam/v1/testing/register --test *.test.ts"
+    "typecheck": "tsc --noEmit",
+    "check:plugin": "pi-roam plugin check",
+    "lint": "eslint . --max-warnings 0",
+    "quality": "biome ci .",
+    "test": "node --import @earendil-works/pi-roam/v1/testing/register --test *.test.ts",
+    "check": "npm run typecheck && npm run check:plugin && npm run lint && npm run quality && npm test",
+    "format": "biome format --write ."
   },
   "license": "MIT",
   "description": "Continue an explicit objective across bounded rounds in the main conversation.",

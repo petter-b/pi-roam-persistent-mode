@@ -41,14 +41,14 @@ Check that `homelab.persistent` is `on` at version `0.2.0`. Keep the exported so
 
 ## Commands in 0.2.0
 
-| Send in the main conversation | Effect |
-| --- | --- |
-| `!persist objective` | Start with five rounds and 30 minutes. |
+| Send in the main conversation     | Effect                                                                       |
+| --------------------------------- | ---------------------------------------------------------------------------- |
+| `!persist objective`              | Start with five rounds and 30 minutes.                                       |
 | `!persist start [4 15] objective` | Replace the previous objective. `start` and the bracketed pair are optional. |
-| `!persist status` | Ask the agent to report the saved state, progress, round and deadline. |
-| `!persist pause` | Pause without discarding progress. |
-| `!persist resume` | Resume a paused objective with its original deadline and remaining rounds. |
-| `!persist stop` | End the objective. Only a new start can replace it. |
+| `!persist status`                 | Ask the agent to report the saved state, progress, round and deadline.       |
+| `!persist pause`                  | Pause without discarding progress.                                           |
+| `!persist resume`                 | Resume a paused objective with its original deadline and remaining rounds.   |
+| `!persist stop`                   | End the objective. Only a new start can replace it.                          |
 
 You can put the budget and objective on the next line after `start`. Use literal brackets and one space between the numbers: 1–50 rounds and 1–180 whole minutes. Invalid budgets don't authorize work. A leading `start` introduces the objective: write `!persist start start the server` to retain the verb. The standalone commands `status`, `pause`, `resume` and `stop` are reserved; use `!persist start status` for an objective literally named “status”.
 
@@ -72,13 +72,13 @@ A model pause (tool or `PAUSE:` line) consumes its round, as does a final answer
 
 A normal answer now requests another round automatically. The agent can use these main-conversation tools:
 
-| Tool | Input and effect |
-| --- | --- |
-| `persistent_progress` | `note`: save a checkpoint without ending the round. |
-| `persistent_finish` | `note`: record verification evidence and mark the run done. |
-| `persistent_pause` | `note`: record a blocker or question. |
-| `persistent_stop` | `note`: explain why to end the run. |
-| `persistent_status` | No arguments. Read the current snapshot. |
+| Tool                  | Input and effect                                            |
+| --------------------- | ----------------------------------------------------------- |
+| `persistent_progress` | `note`: save a checkpoint without ending the round.         |
+| `persistent_finish`   | `note`: record verification evidence and mark the run done. |
+| `persistent_pause`    | `note`: record a blocker or question.                       |
+| `persistent_stop`     | `note`: explain why to end the run.                         |
+| `persistent_status`   | No arguments. Read the current snapshot.                    |
 
 Tool results have native transcript cards. Each card is a snapshot, not a live control. Notes must contain text and are limited to 4,000 characters. Legacy `DONE: evidence`, `PAUSE: reason` and `STOP: reason` lines also end the loop. Bare `DONE:` or `PAUSE:` pauses with a missing-evidence message. Bare `STOP:` still stops. `CONTINUE:` still works but is optional. The plugin records evidence; it does not independently verify it.
 
@@ -88,13 +88,14 @@ One Durable document per main conversation stores the objective, progress and ro
 
 ## Development
 
-Use Node 26.15.1 or newer. Run from the repository root:
+Use Node 26.15.1 or newer (pinned in `.node-version` for CI). Run from the repository root:
 
 ```sh
 npm ci --ignore-scripts
 npm run check
-npm test
 ```
+
+`npm run check` runs TypeScript 7 typechecking, `pi-roam plugin check`, native typed ESLint, Biome formatting and cognitive-complexity checks, and the test suite. Run `npm test` for targeted test runs or `npm run format` to apply formatting.
 
 Tests use Pi Durable with a scripted provider, memory storage and an on-disk JSONL reopen. Card tests render static HTML without a browser. They need no model API key.
 
