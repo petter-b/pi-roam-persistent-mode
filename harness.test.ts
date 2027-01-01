@@ -1,4 +1,5 @@
-import type { MentionTypeName } from "@earendil-works/pi-roam/v1/mentions";
+import { PartyMention } from "@earendil-works/pi-roam/v1/mentions";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,12 +25,26 @@ import {
 } from "@earendil-works/pi-roam/v1/harness";
 import { createPersistentExtension, PersistentDoc } from "./worker.ts";
 
-const person = { kind: "person", person: "test", name: "test" } as InputAuthor;
+const person: InputAuthor = {
+  kind: "person",
+  person: ids.person("test"),
+  name: "test",
+};
+
+function createSignal() {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 function call(action: string, note?: string) {
   return reply(fauxToolCall(`persistent_${action}`, note ? { note } : {}), {
     stopReason: "toolUse",
   });
 }
+
 async function session(
   t: TestContext,
   responses: FauxResponseStep[],
@@ -57,9 +72,9 @@ async function session(
   const root = await harness.root(ctx, {
     agent: { model: { provider: "faux", modelId: "faux-1" } },
   });
-  const submit = (text: string, author = person) =>
+  const submit = (text: string, author: InputAuthor = person) =>
     root.submit(inputDraft(author, text, []), ctx);
-  const send = async (text: string, author = person) => {
+  const send = async (text: string, author: InputAuthor = person) => {
     const result = await (await submit(text, author)).wait(ctx);
     assert.equal(result.status, "done", JSON.stringify(result));
     return (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
@@ -67,19 +82,20 @@ async function session(
   return { send, submit, faux, root, harness, registry };
 }
 
-test("automatic rounds use native continuation and honor legacy completion", async (t) => {
+await test("automatic rounds use native continuation and honor legacy completion", async (t) => {
   const { send, faux, root } = await session(t, [
     reply("First pass done."),
     reply("DONE: verified"),
   ]);
   const run = await send("!persist [2 5] objective");
   assert.equal(run?.round, 2);
-  assert.equal(run?.status, "done");
+  assert.equal(run.status, "done");
   assert.equal(faux.state.callCount, 2);
   const { items } = await root.entries({}, 128, undefined, ctx);
   assert.match(JSON.stringify(items), /<persistent_round>/);
 });
-test("tools preserve progress across pause, status and resume", async (t) => {
+
+await test("tools preserve progress across pause, status and resume", async (t) => {
   const { send, root } = await session(t, [
     call("progress", "built"),
     call("pause", "which target?"),
@@ -91,11 +107,11 @@ test("tools preserve progress across pause, status and resume", async (t) => {
   ]);
   const paused = await send("!persist start build");
   assert.equal(paused?.progress, "built");
-  assert.equal(paused?.status, "paused");
+  assert.equal(paused.status, "paused");
   assert.deepEqual(await send("!persist status"), paused);
   const done = await send("!persist resume");
   assert.equal(done?.status, "done");
-  assert.equal(done?.note, "tests passed");
+  assert.equal(done.note, "tests passed");
   const { items } = await root.entries({}, 64, undefined, ctx);
   const results = items
     .flatMap((e) => e.model ?? [])
@@ -103,7 +119,8 @@ test("tools preserve progress across pause, status and resume", async (t) => {
   assert.equal(results.length, 4);
   assert.ok(results.every((m) => !m.isError));
 });
-test("stop is terminal, even after explicit resume", async (t) => {
+
+await test("stop is terminal, even after explicit resume", async (t) => {
   const { send } = await session(t, [
     call("stop", "unsafe"),
     reply("Stopped."),
@@ -112,7 +129,8 @@ test("stop is terminal, even after explicit resume", async (t) => {
   assert.equal((await send("!persist task"))?.status, "stopped");
   assert.equal((await send("!persist resume"))?.status, "stopped");
 });
-test("round cap pauses and status cannot reset the budget", async (t) => {
+
+await test("round cap pauses and status cannot reset the budget", async (t) => {
   const { send } = await session(t, [
     reply("more"),
     reply("more still"),
@@ -124,7 +142,8 @@ test("round cap pauses and status cannot reset the budget", async (t) => {
   assert.deepEqual(await send("!persist status"), run);
   assert.deepEqual(await send("!persist resume"), run);
 });
-test("a queued person message wins over automatic continuation", async (t) => {
+
+await test("a queued person message wins over automatic continuation", async (t) => {
   const { submit, send, faux } = await session(t, [
     async () => {
       await submit("!persist pause");
@@ -136,22 +155,27 @@ test("a queued person message wins over automatic continuation", async (t) => {
   await send("!persist task");
   const status = await send("!persist status");
   assert.equal(status?.status, "paused");
-  assert.equal(status?.pauseReason, "user");
-  assert.equal(status?.note, "Paused by user.");
+  assert.equal(status.pauseReason, "user");
+  assert.equal(status.note, "Paused by user.");
   assert.ok(faux.state.callCount <= 3);
 });
-test("non-person inputs cannot start a run", async (t) => {
-  const nonPersonAuthors = [
-    { kind: "agent", session: "other", name: "other" },
-    { kind: "plugin", plugin: "test", name: "test" },
+
+await test("non-person inputs cannot start a run", async (t) => {
+  const nonPersonAuthors: InputAuthor[] = [
+    { kind: "agent", session: ids.session("other"), name: "other" },
+    { kind: "plugin", plugin: ids.plugin("test"), name: "test" },
     {
       kind: "subagent",
-      conversation: "child",
+      conversation: ids.conversation("2"),
       name: "child",
       outcome: "answered",
     },
-    { kind: "conversation", conversation: "other", name: "other" },
-  ] as unknown as InputAuthor[];
+    {
+      kind: "conversation",
+      conversation: ids.conversation("3"),
+      name: "other",
+    },
+  ];
   const { send, faux } = await session(
     t,
     nonPersonAuthors.map(() => reply("CONTINUE: more")),
@@ -161,7 +185,7 @@ test("non-person inputs cannot start a run", async (t) => {
   assert.equal(faux.state.callCount, nonPersonAuthors.length);
 });
 
-test("a worker reload fences an in-flight objective until a fresh resume", async (t) => {
+await test("a worker reload fences an in-flight objective until a fresh resume", async (t) => {
   const { send, harness, registry, faux } = await session(t, [
     () => {
       registry.install(createPersistentExtension(() => harness));
@@ -172,21 +196,23 @@ test("a worker reload fences an in-flight objective until a fresh resume", async
   ]);
   const paused = await send("!persist task");
   assert.equal(paused?.status, "paused");
-  assert.match(paused!.note, /restart/i);
+  assert.match(paused.note, /restart/i);
   assert.equal(faux.state.callCount, 2);
   assert.equal((await send("!persist resume"))?.status, "done");
 });
-test("three tool-error rounds pause despite changing final answers", async (t) => {
+
+await test("three tool-error rounds pause despite changing final answers", async (t) => {
   const responses = [1, 2, 3].flatMap((n) => [
     reply(fauxToolCall("unavailable_tool", {}), { stopReason: "toolUse" }),
-    reply(`Try ${n}`),
+    reply(`Try ${String(n)}`),
   ]);
   const { send } = await session(t, responses);
   const paused = await send("!persist task");
   assert.equal(paused?.status, "paused");
-  assert.match(paused!.note, /failed/);
+  assert.match(paused.note, /failed/);
 });
-test("a fresh conversation gets neither authority nor previous objective", async (t) => {
+
+await test("a fresh conversation gets neither authority nor previous objective", async (t) => {
   const { root, harness, send } = await session(t, [
     reply("PAUSE: waiting"),
     reply("CONTINUE: more"),
@@ -211,16 +237,22 @@ test("a fresh conversation gets neither authority nor previous objective", async
   );
 });
 
-test("native Stop pauses the durable run", { timeout: 3000 }, async (t) => {
-  const started = Promise.withResolvers<void>();
+await test("native Stop pauses the durable run", {
+  timeout: 3000,
+}, async (t) => {
+  const started = createSignal();
   const { submit, root, harness } = await session(t, [
     async (_, options) => {
-      started.resolve();
-      await new Promise<void>((resolve) =>
-        options?.signal?.addEventListener("abort", () => resolve(), {
-          once: true,
-        }),
-      );
+      started.release();
+      await new Promise<void>((resolve) => {
+        options?.signal?.addEventListener(
+          "abort",
+          () => {
+            resolve();
+          },
+          { once: true },
+        );
+      });
       return reply("Cancelled.");
     },
   ]);
@@ -233,7 +265,7 @@ test("native Stop pauses the durable run", { timeout: 3000 }, async (t) => {
   assert.equal(state?.run?.status, "paused");
 });
 
-test("a cold reopen preserves progress and pauses a previously active checkpoint", async (t) => {
+await test("a cold reopen preserves progress and pauses a previously active checkpoint", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "persistent-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const first = await session(
@@ -246,7 +278,8 @@ test("a cold reopen preserves progress and pauses a previously active checkpoint
     // Model a crash after a durable write but before a run-end notification.
     await first.harness.commit(async (tx) => {
       const state = await tx.doc(PersistentDoc, first.root.id);
-      state.run!.status = "active";
+      assert.ok(state.run);
+      state.run.status = "active";
     }, ctx);
   } finally {
     await first.harness.close(ctx);
@@ -259,15 +292,15 @@ test("a cold reopen preserves progress and pauses a previously active checkpoint
   try {
     const snapshot = await second.send("!persist status");
     assert.equal(snapshot?.progress, "built");
-    assert.equal(snapshot?.status, "paused");
-    assert.match(snapshot!.note, /restart/i);
+    assert.equal(snapshot.status, "paused");
+    assert.match(snapshot.note, /restart/i);
     assert.equal((await second.send("!persist resume"))?.status, "done");
   } finally {
     await second.harness.close(ctx);
   }
 });
 
-test("tool pause on the only round leaves no round to resume", async (t) => {
+await test("tool pause on the only round leaves no round to resume", async (t) => {
   const { send } = await session(t, [
     call("pause", "waiting"),
     reply("Waiting"),
@@ -277,8 +310,8 @@ test("tool pause on the only round leaves no round to resume", async (t) => {
   assert.equal((await send("!persist resume"))?.status, "paused");
 });
 
-test("queued status observes without spending the pending round", async (t) => {
-  let report!: Promise<unknown>;
+await test("queued status observes without spending the pending round", async (t) => {
+  let report: Promise<unknown> = Promise.resolve();
   const { submit, send, faux, root, harness } = await session(t, [
     async () => {
       report = (await submit("!persist status")).wait(ctx);
@@ -292,15 +325,18 @@ test("queued status observes without spending the pending round", async (t) => {
   await report;
   const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
   assert.equal(run?.note, "verified");
-  assert.equal(run?.completedRounds, 2);
+  assert.equal(run.completedRounds, 2);
   assert.equal(faux.state.callCount, 4);
 });
+
 for (const finish of [true, false])
-  test(`expiry during a tool permits settlement but no continuation (finish=${finish})`, async (t) => {
+  await test(`expiry during a tool permits settlement but no continuation (finish=${String(finish)})`, async (t) => {
     const { send, harness, root, faux } = await session(t, [
       async () => {
         await harness.commit(async (tx) => {
-          (await tx.doc(PersistentDoc, root.id)).run!.deadline = Date.now() - 1;
+          const doc = await tx.doc(PersistentDoc, root.id);
+          assert.ok(doc.run);
+          doc.run.deadline = Date.now() - 1;
         }, ctx);
         return call("progress", "ready");
       },
@@ -309,12 +345,12 @@ for (const finish of [true, false])
     ]);
     const run = await send("!persist [3 1] work");
     assert.equal(run?.note, finish ? "verified" : "budget exhausted");
-    assert.equal(run?.completedRounds, 1);
+    assert.equal(run.completedRounds, 1);
     assert.equal(faux.state.callCount, finish ? 3 : 2);
   });
 
-test("tool errors during queued status do not poison the next work round", async (t) => {
-  let report!: Promise<unknown>;
+await test("tool errors during queued status do not poison the next work round", async (t) => {
+  let report: Promise<unknown> = Promise.resolve();
   const { submit, send, root, harness } = await session(t, [
     reply("ERROR: first"),
     async () => {
@@ -330,11 +366,11 @@ test("tool errors during queued status do not poison the next work round", async
   await report;
   const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
   assert.equal(run?.note, "verified");
-  assert.equal(run?.completedRounds, 4);
+  assert.equal(run.completedRounds, 4);
 });
 
-test("queued resume on an active run cannot reset a failure streak", async (t) => {
-  let resumed!: Promise<unknown>;
+await test("queued resume on an active run cannot reset a failure streak", async (t) => {
+  let resumed: Promise<unknown> = Promise.resolve();
   const { submit, send, root, harness } = await session(t, [
     reply("ERROR: first"),
     async () => {
@@ -350,10 +386,10 @@ test("queued resume on an active run cannot reset a failure streak", async (t) =
   await resumed;
   const run = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
   assert.equal(run?.pauseReason, "failure");
-  assert.equal(run?.completedRounds, 3);
+  assert.equal(run.completedRounds, 3);
 });
 
-test("forking at a response starts without the parent checkpoint", async (t) => {
+await test("forking at a response starts without the parent checkpoint", async (t) => {
   const { root, send, harness } = await session(t, [
     call("progress", "built"),
     reply("PAUSE: waiting"),
@@ -361,8 +397,10 @@ test("forking at a response starts without the parent checkpoint", async (t) => 
   const parent = await send("!persist ship");
   assert.equal(parent?.progress, "built");
   const { items } = await root.entries({}, 1, undefined, ctx);
+  const firstEntry = items[0];
+  assert.ok(firstEntry);
   const fork = await root.fork(
-    items[0].id,
+    firstEntry.id,
     { ownership: { kind: "ownerless" } },
     ctx,
   );
@@ -375,9 +413,10 @@ test("forking at a response starts without the parent checkpoint", async (t) => 
     parent,
   );
 });
+
 for (const newest of ["!persist newest", "ordinary input"])
-  test(`newest placed input wins a real batch: ${newest}`, async (t) => {
-    let placed!: Promise<unknown>;
+  await test(`newest placed input wins a real batch: ${newest}`, async (t) => {
+    let placed: Promise<unknown> = Promise.resolve();
     const { root, send, submit, harness, faux } = await session(
       t,
       [
@@ -401,8 +440,9 @@ for (const newest of ["!persist newest", "ordinary input"])
       newest.startsWith("!persist") ? "newest" : undefined,
     );
   });
+
 for (const said of ["!persist inspect @file", "inspect @file"])
-  test(`only the person text authorizes work: ${said}`, async (t) => {
+  await test(`only the person text authorizes work: ${said}`, async (t) => {
     const { root, harness } = await session(t, [reply("DONE: checked")]);
     const draft = inputDraft(
       person,
@@ -410,7 +450,7 @@ for (const said of ["!persist inspect @file", "inspect @file"])
       [
         {
           mention: {
-            type: "test" as MentionTypeName,
+            type: PartyMention.name,
             subject: null,
             label: "file",
             at: said.indexOf("@"),
@@ -436,6 +476,7 @@ for (const said of ["!persist inspect @file", "inspect @file"])
       said.startsWith("!persist") ? "inspect @file" : undefined,
     );
   });
+
 async function latestToolResult(
   conversation: Awaited<ReturnType<typeof session>>["root"],
 ) {
@@ -443,8 +484,9 @@ async function latestToolResult(
     .flatMap((e) => e.model ?? [])
     .find((m) => m.role === "toolResult");
 }
+
 for (const note of ["   ", "x".repeat(4000), "x".repeat(4001)])
-  test(`progress validation for ${note.length} chars`, async (t) => {
+  await test(`progress validation for ${String(note.length)} chars`, async (t) => {
     const { send, root } = await session(t, [
       call("progress", note),
       reply("PAUSE: check"),
@@ -452,67 +494,70 @@ for (const note of ["   ", "x".repeat(4000), "x".repeat(4001)])
     const run = await send("!persist test");
     const result = await latestToolResult(root);
     assert.ok(result?.role === "toolResult");
-    assert.equal(!!result.isError, note.length !== 4000);
+    assert.equal(result.isError, note.length !== 4000);
     assert.equal(run?.progress, note.length === 4000 ? note : "");
   });
 
-test(
-  "a fork cannot use persistent tools to change an active parent",
-  { timeout: 5000 },
-  async (t) => {
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    const { root, submit, harness } = await session(t, [
-      async () => {
-        started.resolve();
-        await release.promise;
-        return reply("DONE: parent finished");
+await test("a fork cannot use persistent tools to change an active parent", {
+  timeout: 5000,
+}, async (t) => {
+  const started = createSignal();
+  const release = createSignal();
+  const { root, submit, harness } = await session(t, [
+    async () => {
+      started.release();
+      await release.promise;
+      return reply("DONE: parent finished");
+    },
+    call("finish", "wrong conversation"),
+    reply("denied"),
+  ]);
+  const pending = await submit("!persist work");
+  await started.promise;
+  try {
+    const parent = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
+    assert.equal(parent?.status, "active");
+    const { items } = await root.entries({}, 1, undefined, ctx);
+    const firstEntry = items[0];
+    assert.ok(firstEntry);
+    const fork = await root.fork(
+      firstEntry.id,
+      {
+        ownership: { kind: "ownerless" },
+        agent: { model: { provider: "faux", modelId: "faux-1" } },
       },
-      call("finish", "wrong conversation"),
-      reply("denied"),
-    ]);
-    const pending = await submit("!persist work");
-    await started.promise;
-    try {
-      const parent = (await harness.snapshot(PersistentDoc, root.id, ctx))?.run;
-      assert.equal(parent?.status, "active");
-      const { items } = await root.entries({}, 1, undefined, ctx);
-      const fork = await root.fork(
-        items[0].id,
-        {
-          ownership: { kind: "ownerless" },
-          agent: { model: { provider: "faux", modelId: "faux-1" } },
-        },
-        ctx,
-      );
-      assert.equal(
-        (
-          await (
-            await fork.submit(inputDraft(person, "check", []), ctx)
-          ).wait(ctx)
-        ).status,
-        "done",
-      );
-      const result = await latestToolResult(fork);
-      assert.match(JSON.stringify(result?.content), /main conversation/);
-      assert.ok(result?.role === "toolResult" && result.isError);
-      assert.deepEqual(
-        (await harness.snapshot(PersistentDoc, root.id, ctx))?.run,
-        parent,
-      );
-    } finally {
-      release.resolve();
-      await pending.wait(ctx);
-    }
-  },
-);
-test("a malformed input with an image ahead of the person text block cannot grant authority", async (t) => {
+      ctx,
+    );
+    assert.equal(
+      (
+        await (
+          await fork.submit(inputDraft(person, "check", []), ctx)
+        ).wait(ctx)
+      ).status,
+      "done",
+    );
+    const result = await latestToolResult(fork);
+    assert.match(JSON.stringify(result?.content), /main conversation/);
+    assert.ok(result?.role === "toolResult" && result.isError);
+    assert.deepEqual(
+      (await harness.snapshot(PersistentDoc, root.id, ctx))?.run,
+      parent,
+    );
+  } finally {
+    release.release();
+    await pending.wait(ctx);
+  }
+});
+
+await test("a malformed input with an image ahead of the person text block cannot grant authority", async (t) => {
   const { root, harness } = await session(t, [reply("DONE: no work")]);
   const draft = inputDraft(person, "!persist hidden", []);
+  const firstPart = draft.content[0];
+  assert.ok(firstPart);
   const malformed = {
     ...draft,
     content: [
-      draft.content[0],
+      firstPart,
       { type: "image" as const, mimeType: "image/png", data: "AA==" },
       ...draft.content.slice(1),
     ],
@@ -527,7 +572,7 @@ test("a malformed input with an image ahead of the person text block cannot gran
   );
 });
 
-test("malformed start preserves a paused run and status exposes a denied resume", async (t) => {
+await test("malformed start preserves a paused run and status exposes a denied resume", async (t) => {
   const { send, root, harness } = await session(t, [
     reply("PAUSE: waiting"),
     call("finish", "must not finish"),
@@ -550,14 +595,15 @@ test("malformed start preserves a paused run and status exposes a denied resume"
     JSON.stringify(results.find((m) => m.toolName === "persistent_finish")),
     /No active persistent run/,
   );
-  const part = results.find((m) => m.toolName === "persistent_status")!
-    .content[0];
-  assert.equal(part.type, "text");
-  const snapshot = JSON.parse(part.text);
-  assert.deepEqual(snapshot.lastResume, state.lastResume);
-  assert.equal(snapshot.completedRounds, 1);
-  assert.equal(
-    snapshot.remainingMs,
-    paused.deadline - Date.parse(snapshot.observedAt),
-  );
+  const statusResult = results.find((m) => m.toolName === "persistent_status");
+  const part = statusResult?.content[0];
+  assert.equal(part?.type, "text");
+  const snapshot: unknown = JSON.parse(part.text);
+  assert.ok(typeof snapshot === "object" && snapshot !== null);
+  const record: Record<string, unknown> = { ...snapshot };
+  assert.deepEqual(record["lastResume"], state.lastResume);
+  assert.equal(record["completedRounds"], 1);
+  const observedAt = record["observedAt"];
+  assert.ok(typeof observedAt === "string");
+  assert.equal(record["remainingMs"], paused.deadline - Date.parse(observedAt));
 });

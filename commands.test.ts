@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parsePersistentCommand } from "./commands.ts";
 
-test("bare form uses defaults 5/30", () => {
+await test("bare form uses defaults 5/30", () => {
   assert.deepEqual(parsePersistentCommand("!persist ship it"), {
     action: "start",
     objective: "ship it",
@@ -11,7 +11,7 @@ test("bare form uses defaults 5/30", () => {
   });
 });
 
-test("bracket budget form", () => {
+await test("bracket budget form", () => {
   assert.deepEqual(parsePersistentCommand("!persist [4 15] ship it"), {
     action: "start",
     objective: "ship it",
@@ -32,7 +32,7 @@ test("bracket budget form", () => {
   });
 });
 
-test("explicit start form, with and without budget", () => {
+await test("explicit start form, with and without budget", () => {
   assert.deepEqual(parsePersistentCommand("!persist start [4 15] ship it"), {
     action: "start",
     objective: "ship it",
@@ -54,12 +54,12 @@ test("explicit start form, with and without budget", () => {
   });
 });
 
-test("exact lifecycle commands", () => {
+await test("exact lifecycle commands", () => {
   for (const action of ["status", "pause", "resume", "stop"] as const)
     assert.deepEqual(parsePersistentCommand(`!persist ${action}`), { action });
 });
 
-test("non-commands return undefined", () => {
+await test("non-commands return undefined", () => {
   assert.equal(parsePersistentCommand("hello"), undefined);
   assert.equal(parsePersistentCommand(""), undefined);
   assert.equal(parsePersistentCommand("!persistx ship"), undefined);
@@ -67,7 +67,7 @@ test("non-commands return undefined", () => {
   assert.equal(parsePersistentCommand("ship !persist"), undefined);
 });
 
-test("invalid: empty objective", () => {
+await test("invalid: empty objective", () => {
   assert.deepEqual(parsePersistentCommand("!persist"), {
     action: "invalid",
     reason: "missingObjective",
@@ -90,7 +90,7 @@ test("invalid: empty objective", () => {
   });
 });
 
-test("invalid: malformed budgets", () => {
+await test("invalid: malformed budgets", () => {
   for (const input of [
     "!persist [4] ship",
     "!persist [4 15 ship",
@@ -109,7 +109,7 @@ test("invalid: malformed budgets", () => {
     );
 });
 
-test("invalid: non-integer or out-of-range budgets", () => {
+await test("invalid: non-integer or out-of-range budgets", () => {
   for (const input of [
     "!persist [4.5 15] ship",
     "!persist [4 15.5] ship",
@@ -130,7 +130,7 @@ test("invalid: non-integer or out-of-range budgets", () => {
     );
 });
 
-test("objective is trimmed", () => {
+await test("objective is trimmed", () => {
   assert.deepEqual(parsePersistentCommand("!persist   ship it  "), {
     action: "start",
     objective: "ship it",
@@ -139,7 +139,7 @@ test("objective is trimmed", () => {
   });
 });
 
-test("legacy multiline command keeps its objective", () => {
+await test("legacy multiline command keeps its objective", () => {
   assert.deepEqual(parsePersistentCommand("!persist\nfirst\nsecond"), {
     action: "start",
     objective: "first\nsecond",
@@ -148,7 +148,7 @@ test("legacy multiline command keeps its objective", () => {
   });
 });
 
-test("multiline start honors explicit budgets and rejects invalid ones", () => {
+await test("multiline start honors explicit budgets and rejects invalid ones", () => {
   for (const whitespace of ["\n", "\r\n", "\t", "\u00a0"]) {
     const prefix = `!persist start${whitespace}`;
     assert.deepEqual(parsePersistentCommand(prefix + "[1 1] ship"), {
@@ -164,11 +164,11 @@ test("multiline start honors explicit budgets and rejects invalid ones", () => {
   }
 });
 
-test("an explicit start preserves the verb and stop with trailing words remains a legacy objective", () => {
+await test("an explicit start preserves the verb and stop with trailing words remains a legacy objective", () => {
   for (const [text, objective] of [
     ["!persist start start the server", "start the server"],
     ["!persist stop now", "stop now"],
-  ])
+  ] as const)
     assert.deepEqual(parsePersistentCommand(text), {
       action: "start",
       objective,
@@ -177,7 +177,7 @@ test("an explicit start preserves the verb and stop with trailing words remains 
     });
 });
 
-test("only repeated bangs before a standalone persist token are near misses", () => {
+await test("only repeated bangs before a standalone persist token are near misses", () => {
   for (const text of ["!!persist", " !!persist resume", "!!!persist\nship"])
     assert.deepEqual(parsePersistentCommand(text), {
       action: "invalid",

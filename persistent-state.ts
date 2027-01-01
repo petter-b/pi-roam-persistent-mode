@@ -1,4 +1,4 @@
-import { parsePersistentCommand } from "./commands.ts";
+import { parsePersistentCommand, type PersistentCommand } from "./commands.ts";
 import type { PersistentAction } from "./plugin.ts";
 import {
   formatStatusSnapshot,
@@ -57,16 +57,35 @@ export type PersistentState = {
   lastResume?: ResumeAttempt;
 };
 
+export type RunEndRequest =
+  | {
+      task: number;
+      kind: "unanswered";
+      reason: string;
+      nextInput?: undefined;
+      nextText?: undefined;
+    }
+  | {
+      task: number;
+      kind: "answered";
+      nextInput: number | undefined;
+      nextText: string | undefined;
+    };
+
 // A recovered tool or yield callback can precede prepareRequest's migration.
 function isReportTurn(s: PersistentState) {
   return s.report !== undefined || s.notice !== undefined;
 }
 
-function budgetLimit(run: PersistentRun, now: number) {
+function budgetLimit(
+  run: PersistentRun,
+  now: number,
+): ResumeAttempt["outcome"] | undefined {
   if (now >= run.deadline) return "deadline expired";
   if (!Number.isInteger(run.completedRounds) || run.completedRounds < 0)
     return "invalid round count";
   if (run.completedRounds >= run.maxRounds) return "round limit reached";
+  return undefined;
 }
 
 function ownsPersistentInput(
@@ -88,7 +107,7 @@ function formatPrompt(s: PersistentState, now: number): string | undefined {
       : "";
     return `${notice} Do not work on the objective. ${budget} Include the last resume outcome and timestamp if present. ${snapshot}`;
   }
-  if (s.run?.status !== "active") return;
+  if (s.run?.status !== "active") return undefined;
   return `Persistent mode: ${snapshot}\nMake concrete progress. Use persistent_progress for checkpoints, persistent_finish with evidence when verified, persistent_pause if blocked, or persistent_stop if unsafe. A normal final answer automatically starts another round while budget remains. End with DONE: evidence, PAUSE: reason or STOP: reason if tools are unavailable.`;
 }
 
@@ -103,6 +122,102 @@ function pauseRun(s: PersistentState, reason: PauseReason, note: string) {
 
 function pauseForBudget(s: PersistentState) {
   pauseRun(s, "budget", "budget exhausted");
+}
+
+function startRun(
+  s: PersistentState,
+  command: Extract<PersistentCommand, { action: "start" }>,
+  now: number,
+) {
+  if (!Number.isFinite(now)) throw new Error("now must be a finite number");
+  delete s.lastResume;
+  s.run = {
+    objective: command.objective,
+    status: "active",
+    round: 1,
+    maxRounds: command.maxRounds,
+    deadline: now + command.minutes * 60_000,
+    note: "",
+    started: now,
+    completedRounds: 0,
+    progress: "",
+    previous: "",
+    repetitions: 0,
+    failures: 0,
+    failed: false,
+  };
+}
+
+function stopRun(s: PersistentState) {
+  const run = s.run;
+  if (!run || (run.status !== "active" && run.status !== "paused")) return;
+  delete run.pauseReason;
+  run.status = "stopped";
+  run.note = "Stopped by user.";
+}
+
+function reactivatePausedRun(run: PersistentRun) {
+  run.status = "active";
+  run.round = run.completedRounds + 1;
+  run.roundStarted = false;
+  delete run.pauseReason;
+  run.note = "";
+  run.previous = "";
+  run.failures = 0;
+  run.repetitions = 0;
+  run.failed = false;
+}
+
+function applyResumeCommand(s: PersistentState, now: number) {
+  const attemptedAt = new Date(now).toISOString();
+  const run = s.run;
+  if (!run) {
+    s.lastResume = { attemptedAt, outcome: "no objective" };
+    s.report = "status";
+    return;
+  }
+  if (run.status !== "paused") {
+    s.lastResume = {
+      attemptedAt,
+      outcome: run.status === "active" ? "already active" : run.status,
+    };
+    s.report = run.status === "active" ? "alreadyActive" : "status";
+    return;
+  }
+  const limit = budgetLimit(run, now);
+  s.lastResume = { attemptedAt, outcome: limit ?? "resumed" };
+  if (limit) s.report = "budget";
+  else reactivatePausedRun(run);
+}
+
+function applyCommand(
+  s: PersistentState,
+  command: PersistentCommand,
+  now: number,
+) {
+  switch (command.action) {
+    case "start":
+      startRun(s, command, now);
+      return;
+    case "resume":
+      applyResumeCommand(s, now);
+      return;
+    case "stop":
+      stopRun(s);
+      s.report = "status";
+      return;
+    case "pause":
+      pauseRun(s, "user", "Paused by user.");
+      s.report = "status";
+      return;
+    case "status":
+      s.report = "status";
+      return;
+    case "invalid":
+      pauseRun(s, "interrupted", "Interrupted by new input.");
+      s.report = command.reason;
+      return;
+  }
 }
 
 /** Only pass text extracted from a direct person's own input, not chat or mention data. */
@@ -121,76 +236,11 @@ function applyInput(
   s.input = input;
   delete s.report;
   const command = text === undefined ? undefined : parsePersistentCommand(text);
-  const run = s.run;
-  if (command?.action === "start") {
-    if (!Number.isFinite(now)) throw new Error("now must be a finite number");
-    delete s.lastResume;
-    s.run = {
-      objective: command.objective,
-      status: "active",
-      round: 1,
-      maxRounds: command.maxRounds,
-      deadline: now + command.minutes * 60_000,
-      note: "",
-      started: now,
-      completedRounds: 0,
-      progress: "",
-      previous: "",
-      repetitions: 0,
-      failures: 0,
-      failed: false,
-    };
+  if (!command) {
+    pauseRun(s, "interrupted", "Interrupted by new input.");
     return;
   }
-  if (
-    command?.action === "stop" &&
-    run &&
-    (run.status === "active" || run.status === "paused")
-  ) {
-    delete run.pauseReason;
-    run.status = "stopped";
-    run.note = "Stopped by user.";
-  } else if (command?.action === "resume") {
-    const attemptedAt = new Date(now).toISOString();
-    if (run?.status !== "paused") {
-      const outcome = !run
-        ? "no objective"
-        : run.status === "active"
-          ? "already active"
-          : run.status;
-      s.lastResume = { attemptedAt, outcome };
-      s.report = run?.status === "active" ? "alreadyActive" : "status";
-      return;
-    }
-    const limit = budgetLimit(run, now);
-    s.lastResume = { attemptedAt, outcome: limit ?? "resumed" };
-    if (limit) s.report = "budget";
-    else {
-      run.status = "active";
-      run.round = run.completedRounds + 1;
-      run.roundStarted = false;
-      delete run.pauseReason;
-      run.note = "";
-      run.previous = "";
-      run.failures = run.repetitions = 0;
-      run.failed = false;
-    }
-  } else if (command?.action !== "status") {
-    pauseRun(
-      s,
-      command?.action === "pause" ? "user" : "interrupted",
-      command?.action === "pause"
-        ? "Paused by user."
-        : "Interrupted by new input.",
-    );
-  }
-  if (command?.action === "invalid") s.report = command.reason;
-  else if (
-    command &&
-    !s.report &&
-    (run?.status !== "active" || command.action === "status")
-  )
-    s.report = "status";
+  applyCommand(s, command, now);
 }
 
 /** A post-tool generation belongs to the same round even if its task ID changes. */
@@ -214,16 +264,19 @@ function applyAction(
   const run = s.run;
   const value = note.trim().slice(0, MAX_PERSISTENT_NOTE_LENGTH);
   if (run?.status !== "active" || !value) return;
-  if (action === "progress") run.progress = value;
-  else {
-    run.completedRounds = run.round;
-    if (action === "pause") return pauseRun(s, "blocked", value);
-    run.status = action === "finish" ? "done" : "stopped";
-    run.note = value;
+  if (action === "progress") {
+    run.progress = value;
+    return;
   }
+  run.completedRounds = run.round;
+  if (action === "pause") {
+    pauseRun(s, "blocked", value);
+    return;
+  }
+  run.status = action === "finish" ? "done" : "stopped";
+  run.note = value;
 }
 
-/** Prepare a generation request, fencing restarts and returning any injected prompt. */
 export function prepareRequest(
   s: PersistentState,
   req: {
@@ -247,7 +300,6 @@ export function prepareRequest(
   return formatPrompt(s, req.now);
 }
 
-/** Execute a fenced persistent tool action and return the tool output text. */
 export function executeAction(
   s: PersistentState,
   req: {
@@ -274,10 +326,70 @@ export function recordToolFailure(s: PersistentState, task: number) {
 }
 
 function continuationPrompt(run: PersistentRun) {
-  return `<persistent_round>\nRound ${run.round}/${run.maxRounds}. Continue the objective.\n</persistent_round>`;
+  return `<persistent_round>\nRound ${String(run.round)}/${String(run.maxRounds)}. Continue the objective.\n</persistent_round>`;
 }
 
-/** Settle a fenced generation once and return the next round prompt if continuing. */
+function settleReportTurn(
+  s: PersistentState,
+  run: PersistentRun,
+  now: number,
+): string | undefined {
+  delete s.notice;
+  delete s.report;
+  if (now >= run.deadline) {
+    pauseForBudget(s);
+    return undefined;
+  }
+  return continuationPrompt(run);
+}
+
+function parseTerminalMarker(
+  text: string,
+): { action: PersistentAction; note: string } | undefined {
+  const terminal = /^(DONE|STOP|PAUSE):[ \t]*(.*)$/m.exec(text);
+  if (!terminal) return undefined;
+  const kind = terminal[1];
+  const note = (terminal[2] ?? "").trim();
+  const action: PersistentAction =
+    kind === "DONE" && note ? "finish" : kind === "STOP" ? "stop" : "pause";
+  return { action, note: note || "Missing evidence or reason." };
+}
+
+function recordWorkAnswer(run: PersistentRun, text: string) {
+  run.completedRounds = run.round;
+  const summary = text.trim().replace(/\s+/g, " ").slice(0, 2000);
+  const failedRound =
+    run.failed || !summary || /^(FAILED|ERROR):/i.test(summary);
+  run.failures = failedRound ? run.failures + 1 : 0;
+  run.failed = false;
+  run.repetitions = summary === run.previous ? run.repetitions + 1 : 1;
+  run.previous = summary;
+}
+
+function advanceWorkRound(
+  s: PersistentState,
+  run: PersistentRun,
+  text: string,
+  now: number,
+): string | undefined {
+  recordWorkAnswer(run, text);
+  if (run.failures >= 3) {
+    pauseRun(s, "failure", "Three failed rounds.");
+    return undefined;
+  }
+  if (run.repetitions >= 3) {
+    pauseRun(s, "repetition", "Repeated answer without progress.");
+    return undefined;
+  }
+  if (budgetLimit(run, now)) {
+    pauseForBudget(s);
+    return undefined;
+  }
+  run.round++;
+  run.roundStarted = false;
+  return continuationPrompt(run);
+}
+
 export function settleTurn(
   s: PersistentState,
   req: {
@@ -295,95 +407,45 @@ export function settleTurn(
     run?.status !== "active" ||
     !ownsPersistentInput(s, req)
   )
-    return;
+    return undefined;
   if (req.stopReason !== "stop") {
     pauseRun(s, "interrupted", "Interrupted.");
-    return;
+    return undefined;
   }
   // A retry after our commit must replay the decision without charging twice.
   if (s.settled === req.task) return continuationPrompt(run);
   s.settled = req.task;
   // A status or redundant resume report leaves the pending work round untouched.
-  if (isReportTurn(s)) {
-    delete s.notice;
-    delete s.report;
-    if (req.now >= run.deadline) {
-      pauseForBudget(s);
-      return;
-    }
-    return continuationPrompt(run);
-  }
-  const terminal = /^(DONE|STOP|PAUSE):[ \t]*(.*)$/m.exec(req.text);
+  if (isReportTurn(s)) return settleReportTurn(s, run, req.now);
+  const terminal = parseTerminalMarker(req.text);
   if (terminal) {
-    const note = terminal[2].trim();
-    applyAction(
-      s,
-      terminal[1] === "DONE" && note
-        ? "finish"
-        : terminal[1] === "STOP"
-          ? "stop"
-          : "pause",
-      note || "Missing evidence or reason.",
-    );
-    return;
+    applyAction(s, terminal.action, terminal.note);
+    return undefined;
   }
-  run.completedRounds = run.round;
-  const summary = req.text.trim().replace(/\s+/g, " ").slice(0, 2000);
-  run.failures =
-    run.failed || !summary || /^(FAILED|ERROR):/i.test(summary)
-      ? run.failures + 1
-      : 0;
-  run.failed = false;
-  run.repetitions = summary === run.previous ? run.repetitions + 1 : 1;
-  run.previous = summary;
-  if (run.failures >= 3 || run.repetitions >= 3) {
-    pauseRun(
-      s,
-      run.failures >= 3 ? "failure" : "repetition",
-      run.failures >= 3
-        ? "Three failed rounds."
-        : "Repeated answer without progress.",
-    );
-    return;
-  }
-  if (budgetLimit(run, req.now)) {
-    pauseForBudget(s);
-    return;
-  }
-  run.round++;
-  run.roundStarted = false;
-  return continuationPrompt(run);
+  return advanceWorkRound(s, run, req.text, req.now);
+}
+
+function preservesQueuedCommand(nextText: string | undefined): boolean {
+  if (!nextText) return false;
+  const action = parsePersistentCommand(nextText)?.action;
+  return action === "status" || action === "pause" || action === "resume";
 }
 
 /** Pause an active run when Durable ends it without taking our continuation. */
-export function handleRunEnd(
-  s: PersistentState,
-  req: {
-    task: number;
-    kind: string;
-    reason?: string;
-    nextInput: number | undefined;
-    nextText: string | undefined;
-  },
-) {
+export function handleRunEnd(s: PersistentState, req: RunEndRequest) {
   if (s.task !== req.task || s.run?.status !== "active") return;
-  // Durable places queued input instead of taking our requested continuation.
-  if (
-    req.kind !== "unanswered" &&
-    req.nextInput !== undefined &&
-    req.nextInput !== s.input
-  ) {
-    // Let the placed command own the transition. A synthetic pause
-    // would mask a user pause or let resume reset active guardrails.
-    const action = req.nextText && parsePersistentCommand(req.nextText)?.action;
-    if (action === "status" || action === "pause" || action === "resume")
-      return;
+  if (req.kind === "unanswered") {
+    pauseRun(s, "interrupted", `Run ended: ${req.reason}`);
+    return;
   }
-  pauseRun(
-    s,
-    "interrupted",
-    req.kind === "unanswered"
-      ? `Run ended: ${req.reason}`
-      : "Continuation interrupted.",
-  );
+  // Durable places queued input instead of taking our requested continuation.
+  // Let the placed command own the transition. A synthetic pause
+  // would mask a user pause or let resume reset active guardrails.
+  if (
+    req.nextInput !== undefined &&
+    req.nextInput !== s.input &&
+    preservesQueuedCommand(req.nextText)
+  )
+    return;
+  pauseRun(s, "interrupted", "Continuation interrupted.");
 }

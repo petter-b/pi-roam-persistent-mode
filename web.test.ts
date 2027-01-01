@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { transformSync } from "esbuild";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ids } from "@earendil-works/pi-roam/v1/testing";
+import type { ToolCall } from "@earendil-works/pi-roam/v1/web/transcript";
 import { formatStatusSnapshot } from "./status-card.ts";
 
 // Node strips TypeScript but does not parse TSX. Transform only this facet.
@@ -23,18 +25,28 @@ const loader = registerHooks({
     };
   },
 });
-const { snapshotCard } = await import("./web.tsx").finally(() =>
-  loader.deregister(),
-);
+const { snapshotCard } = await import("./web.tsx").finally(() => {
+  loader.deregister();
+});
+
 function render(output: string, expectedCard = true) {
-  const Result = snapshotCard.result!;
-  const call = { output } as Parameters<
-    NonNullable<typeof snapshotCard.hasResult>
-  >[0];
-  assert.equal(snapshotCard.hasResult!(call), expectedCard);
+  const Result = snapshotCard.result;
+  assert.ok(Result);
+  const call: ToolCall = {
+    name: "persistent_status",
+    args: { kind: "object", value: {} },
+    status: "done",
+    session: ids.session("test"),
+    toolCall: "call-1",
+    output,
+    images: [],
+    diagnostics: [],
+  };
+  assert.equal(snapshotCard.hasResult?.(call), expectedCard);
   return renderToStaticMarkup(createElement(Result, { call, inline: false }));
 }
-test("transcript card renders round, deadline and escaped progress", () => {
+
+await test("transcript card renders round, deadline and escaped progress", () => {
   const html = render(
     formatStatusSnapshot({
       status: "active",
@@ -53,7 +65,8 @@ test("transcript card renders round, deadline and escaped progress", () => {
   assert.match(html, /1970-01-01T00:01:00.000Z/);
   assert.match(html, /&lt;testing&gt;/);
 });
-test("paused cards show the reason rather than the prior checkpoint", () => {
+
+await test("paused cards show the reason rather than the prior checkpoint", () => {
   const html = render(
     formatStatusSnapshot({
       status: "paused",
@@ -71,10 +84,12 @@ test("paused cards show the reason rather than the prior checkpoint", () => {
   assert.match(html, /need approval/);
   assert.doesNotMatch(html, /checkpoint/);
 });
-test("malformed results have no transcript card", () =>
-  assert.equal(render("invalid", false), ""));
 
-test("interruption and denied resume appear separately at snapshot time", () => {
+await test("malformed results have no transcript card", () => {
+  assert.equal(render("invalid", false), "");
+});
+
+await test("interruption and denied resume appear separately at snapshot time", () => {
   const html = render(
     formatStatusSnapshot(
       {
@@ -105,7 +120,7 @@ test("interruption and denied resume appear separately at snapshot time", () => 
   assert.match(html, /1970-01-01T00:01:10.000Z/);
 });
 
-test("resume without an objective shows the attempt and no invented budget", () => {
+await test("resume without an objective shows the attempt and no invented budget", () => {
   const html = render(
     formatStatusSnapshot(undefined, 100, {
       outcome: "no objective",
@@ -127,7 +142,7 @@ test("resume without an objective shows the attempt and no invented budget", () 
   );
 });
 
-test("positive time left uses the observation clock and rounds up partial seconds", () => {
+await test("positive time left uses the observation clock and rounds up partial seconds", () => {
   const html = render(
     formatStatusSnapshot(
       {

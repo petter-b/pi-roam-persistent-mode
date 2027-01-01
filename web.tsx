@@ -10,9 +10,16 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { readStatusCard } from "./status-card.ts";
 
+function formatRemainingSeconds(secondsLeft: number): string {
+  if (secondsLeft === 0) return "Deadline expired";
+  const minutes = Math.floor(secondsLeft / 60);
+  const seconds = secondsLeft % 60;
+  return `${String(minutes)}m ${String(seconds)}s until deadline`;
+}
+
 // A historical tool result, not a live control: old cards must never imply they can resume a run.
 export const snapshotCard: ToolCard = {
-  hasResult: (call) => !!readStatusCard(call.output),
+  hasResult: (call) => Boolean(readStatusCard(call.output)),
   result: ({ call }) => {
     const state = readStatusCard(call.output);
     if (!state) return null;
@@ -36,10 +43,8 @@ export const snapshotCard: ToolCard = {
             </div>
             {state.secondsLeft !== undefined && (
               <div>
-                {state.secondsLeft === 0
-                  ? "Deadline expired"
-                  : `${Math.floor(state.secondsLeft / 60)}m ${state.secondsLeft % 60}s until deadline`}{" "}
-                as of {state.observedAt}
+                {formatRemainingSeconds(state.secondsLeft)} as of{" "}
+                {state.observedAt}
               </div>
             )}
           </>
@@ -49,7 +54,7 @@ export const snapshotCard: ToolCard = {
             Last resume: {state.resume.outcome} at {state.resume.attemptedAt}
           </div>
         )}
-        {state.detail && <div>{state.detail}</div>}
+        {state.kind === "run" && state.detail && <div>{state.detail}</div>}
       </section>
     );
   },
