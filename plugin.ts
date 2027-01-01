@@ -19,3 +19,5 @@ export const persistentActionTools: Record<PersistentAction, string> = {
   pause: "persistent_pause",
   stop: "persistent_stop",
 };
+/** Read-only history tool for the main conversation. */
+export const persistentHistoryTool = "persistent_history";

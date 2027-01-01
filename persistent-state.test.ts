@@ -678,3 +678,204 @@ await test("deadline takes precedence when both limits are exhausted", () => {
   assert.equal(s.lastResume?.outcome, "deadline expired");
   assert.equal(run.status, "paused");
 });
+
+function codes(s: PersistentState) {
+  return currentHistory(s)?.current.events.map((e) => e.code);
+}
+
+function currentHistory(s: PersistentState) {
+  return s.history;
+}
+
+function requireCurrentHistory(s: PersistentState) {
+  const history = currentHistory(s);
+  assert.ok(history);
+  return history;
+}
+
+await test("history separates requested, prepared and completed work, with one receipt per tool task", () => {
+  const s = fresh();
+  request(s);
+  settle(s, 1, "secret reply", 10);
+  assert.deepEqual(codes(s), ["workPrepared:person", "continueRequested"]);
+  assert.equal(currentHistory(s)?.current.completedRounds, 1);
+  request(s, 1, 11, undefined, "boot1", 2);
+  for (const toolTask of [4, 4, 5])
+    executeAction(s, {
+      boot: "boot1",
+      input: 1,
+      now: 12,
+      toolTask,
+      action: "progress",
+      note: "secret note",
+    });
+  settle(s, 3, "DONE: secret proof", 13);
+  assert.deepEqual(codes(s), [
+    "workPrepared:person",
+    "continueRequested",
+    "workPrepared:automatic",
+    "checkpoint",
+    "checkpoint",
+    "finished:marker",
+  ]);
+  assert.equal(currentHistory(s)?.current.completedRounds, 2);
+  assert.doesNotMatch(JSON.stringify(currentHistory(s)), /secret|ship it/);
+});
+
+await test("history records interrupted attempt, denied resume and replacement without renewing authority", () => {
+  const s = fresh();
+  request(s);
+  for (let i = 0; i < 2; i++)
+    handleRunEnd(s, {
+      task: 1,
+      kind: "unanswered",
+      reason: "aborted",
+      now: 5,
+    });
+  request(s, 2, 1800000, "!persist resume");
+  assert.deepEqual(codes(s), [
+    "workPrepared:person",
+    "unanswered:aborted",
+    "resume:deadline expired",
+  ]);
+  request(s, 3, 1800001, "!persist second");
+  assert.equal(currentHistory(s)?.previous?.pauseReason, "interrupted");
+  assert.equal(currentHistory(s)?.previous?.completedRounds, 0);
+  request(s, 4, 1800002, "!persist third");
+  assert.equal(currentHistory(s)?.previous?.started, 1800001);
+  assert.equal(currentHistory(s)?.current.started, 1800002);
+});
+
+await test("human transitions and boot fence preserve same-time ordering", () => {
+  const s = fresh();
+  request(s);
+  request(s, 2, 1, "!persist pause");
+  request(s, 3, 2, "!persist resume");
+  request(s, 4, 3, "!persist resume", "boot2");
+  request(s, 5, 4, "!persist stop", "boot2");
+  assert.deepEqual(codes(s), [
+    "workPrepared:person",
+    "paused:person",
+    "resume:resumed",
+    "workPrepared:resume",
+    "paused:restart",
+    "resume:resumed",
+    "workPrepared:resume",
+    "stopped:person",
+  ]);
+});
+
+await test("recovered callback before prepare adopts partial history and filters runtime reasons", () => {
+  const cases = [
+    {
+      req: {
+        task: 1,
+        kind: "answered" as const,
+        cut: "faulted",
+        nextInput: undefined,
+        nextText: undefined,
+        now: 5,
+      },
+      expected: "answered cut:faulted",
+    },
+    {
+      req: {
+        task: 1,
+        kind: "answered" as const,
+        cut: "secret",
+        nextInput: undefined,
+        nextText: undefined,
+        now: 5,
+      },
+      expected: "answered cut:unknown",
+    },
+    {
+      req: {
+        task: 1,
+        kind: "unanswered" as const,
+        reason: "secret",
+        now: 5,
+      },
+      expected: "unanswered:unknown",
+    },
+  ];
+  for (const { req, expected } of cases) {
+    const s = fresh();
+    request(s);
+    delete s.history;
+    handleRunEnd(s, req);
+    assert.equal(currentHistory(s)?.current.partial, true);
+    assert.deepEqual(codes(s), [expected]);
+    assert.doesNotMatch(JSON.stringify(currentHistory(s)), /secret/);
+  }
+});
+
+await test("history records guard precedence and budget exhaustion after charging", () => {
+  for (const [text, expected] of [
+    ["FAILED: reason", "paused:failure"],
+    ["same", "paused:repetition"],
+    ["", "budget:round limit reached"],
+  ] as const) {
+    const s = fresh();
+    request(s);
+    for (let i = 1; i <= 3; i++) settle(s, i, text || String(i), i);
+    assert.equal(codes(s)?.at(-1), expected);
+    assert.equal(currentHistory(s)?.current.completedRounds, 3);
+  }
+});
+
+await test("queued command retains an answered cut without inventing a pause or duplicating callbacks", () => {
+  const s = fresh();
+  request(s);
+  settle(s, 1, "more", 2);
+  for (let i = 0; i < 2; i++)
+    handleRunEnd(s, {
+      task: 1,
+      kind: "answered",
+      nextInput: 2,
+      nextText: "!persist status",
+      cut: "restart_limit",
+      now: 3,
+    });
+  assert.equal(currentRun(s).status, "active");
+  assert.deepEqual(codes(s), [
+    "workPrepared:person",
+    "continueRequested",
+    "deferred cut:restart_limit",
+  ]);
+});
+
+await test("history with a mismatched request never attributes work automatically", () => {
+  const s = fresh();
+  request(s);
+  settle(s, 1, "more", 2);
+  const last = requireCurrentHistory(s).current.events.at(-1);
+  assert.ok(last);
+  last.round = 2;
+  request(s, 1, 3, undefined, "boot1", 2);
+  assert.equal(codes(s)?.at(-1), "workPrepared:unknown");
+  assert.equal(currentRun(s).roundStarted, true);
+});
+
+for (const mismatch of [{ round: 1 }, { completedRounds: 0 }])
+  await test(
+    "report return needs matching counters: " + JSON.stringify(mismatch),
+    () => {
+      const s = fresh();
+      request(s);
+      settle(s, 1, "working", 1);
+      request(s, 2, 2, "!persist status");
+      settle(s, 2, "reported", 3);
+      const history = requireCurrentHistory(s);
+      const report = history.current.events.at(-1);
+      assert.ok(report);
+      assert.equal(report.code, "reportReturn:status");
+      // A partial history can retain only the report receipt.
+      history.current.partial = true;
+      history.current.events = [{ ...report, ...mismatch }];
+      request(s, 2, 4, undefined, "boot1", 3);
+      assert.equal(codes(s)?.at(-1), "workPrepared:unknown");
+      assert.equal(currentRun(s).roundStarted, true);
+      assert.equal(currentRun(s).completedRounds, 1);
+    },
+  );
