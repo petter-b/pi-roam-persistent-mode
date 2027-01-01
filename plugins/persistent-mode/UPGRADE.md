@@ -40,3 +40,7 @@ pi-roam plugin list
 Verify `homelab.persistent` is `on` at `0.1.0`. **Do not test with `!persist status` or `!persist stop`**: v0.1.0 treats both as objectives. In a fresh conversation, use `!persist [2 2] Reply only with ready.` An ordinary answer without `CONTINUE:` should end the loop.
 
 Removing a source leaves plugin data in place. Version 0.1.0 reads recent transcript entries, not v0.2.0 Durable checkpoints. Rollback does not undo work, restore a budget or cancel external jobs.
+
+## Switching a single npm pin
+
+After a plugin has an npm release, record its old exact source from `pi-roam plugin sources`. On Pi Roam 1.12.0, installing a second pin for the same npm package does not replace the first. Remove only that plugin’s source, install `npm:<package>@<new-exact-version>`, then verify its source, version and loaded state. To roll back, reverse the two pins. Follow the target-selection and backup precautions above. Replacement is not atomic: the plugin is briefly absent and the hosts reload. Leave other plugins’ sources in place.
