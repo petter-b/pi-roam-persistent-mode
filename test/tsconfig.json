@@ -1,0 +1,12 @@
+{
+  "extends": "@earendil-works/pi-roam/tsconfig.plugin.json",
+  "include": ["*.ts"],
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noFallthroughCasesInSwitch": true,
+    "noPropertyAccessFromIndexSignature": true
+  }
+}

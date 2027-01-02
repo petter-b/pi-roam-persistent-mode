@@ -12,11 +12,18 @@ This authorizes **up to four rounds within a 15-minute window**. A round ends wh
 
 ## Install or upgrade
 
-For a fresh install on the default Pi Roam server, run `pi-roam plugin install git:github.com/petter-b/pi-roam-persistent-mode@v0.2.0`. Check `pi-roam plugin list` for `homelab.persistent` at `0.2.0` and confirm it is on.
+For a fresh install, open **Plugins → Add plugin** in Pi Roam and enter `git:github.com/petter-b/pi-roam-stuff@v0.2.0`. Or run this on the machine hosting the default Pi:
+
+```sh
+pi-roam plugin install git:github.com/petter-b/pi-roam-stuff@v0.2.0
+pi-roam plugin list
+```
+
+Confirm that `homelab.persistent` is on at version `0.2.0`. Use Node 26.15.1 or newer and Pi Roam with `pi.harness` and `pi.transcript` (tested with Pi Roam 1.12.0).
 
 **Already running v0.1.0?** Follow the [upgrade and rollback guide](UPGRADE.md) before using the new controls. On v0.1.0, `!persist stop` starts an objective named “stop” instead of stopping work.
 
-Version 0.2.0 requires `pi.harness` and `pi.transcript`. See the [release notes](RELEASE-NOTES.md) for what changed.
+See the [release notes](RELEASE-NOTES.md) for what changed.
 
 ### Try a checkout in isolation
 
@@ -104,14 +111,7 @@ See the [design and storage measurements](docs/run-history-proposal.md).
 
 ## Development
 
-Use Node 26.15.1 or newer (pinned in `.node-version` for CI). Run from the repository root:
-
-```sh
-npm ci --ignore-scripts
-npm run check
-```
-
-`npm run check` runs TypeScript 7 typechecking, `pi-roam plugin check`, native typed ESLint, Biome formatting and cognitive-complexity checks, and the test suite. Run `npm test` for targeted test runs or `npm run format` to apply formatting.
+See the [repository development guide](https://github.com/petter-b/pi-roam-stuff/blob/main/docs/development.md) for setup and checks.
 
 Tests use Pi Durable with a scripted provider, memory storage and an on-disk JSONL reopen. Card tests render static HTML without a browser. They need no model API key.
 
