@@ -24,4 +24,4 @@ If you send `!!persist`, omit the objective or enter an invalid budget, no new r
 
 Use Node 26.15.1 or newer and Pi Roam with `pi.harness` and `pi.transcript` (tested on Pi Roam 1.12.0). Save unfinished work and review prompts that begin with `start` or use a command word as the entire objective. Old runs do not migrate. Confirm the installed version before using the new controls: **on v0.1.0, `!persist stop` starts work**.
 
-[Upgrade and rollback](https://github.com/petter-b/pi-roam-persistent-mode/blob/v0.2.0/UPGRADE.md) · [Command reference](https://github.com/petter-b/pi-roam-persistent-mode/blob/v0.2.0/README.md#commands-in-020) · [Changelog](https://github.com/petter-b/pi-roam-persistent-mode/blob/v0.2.0/CHANGELOG.md)
+[Upgrade and rollback](https://github.com/petter-b/pi-roam-stuff/blob/main/plugins/persistent-mode/UPGRADE.md) · [Command reference](https://github.com/petter-b/pi-roam-stuff/blob/v0.2.0/README.md#commands-in-020) · [Changelog](https://github.com/petter-b/pi-roam-stuff/blob/v0.2.0/CHANGELOG.md)

@@ -40,5 +40,14 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "@earendil-works/pi-roam": "^1.12.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/petter-b/pi-roam-stuff.git",
+    "directory": "plugins/persistent-mode"
+  },
+  "homepage": "https://github.com/petter-b/pi-roam-stuff/tree/main/plugins/persistent-mode",
+  "bugs": {
+    "url": "https://github.com/petter-b/pi-roam-stuff/issues"
   }
 }

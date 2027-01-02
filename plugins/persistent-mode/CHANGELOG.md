@@ -35,5 +35,5 @@
 
 - Introduce human-authorized objectives, bounded rounds and explicit `CONTINUE:` requests.
 
-[0.2.0]: https://github.com/petter-b/pi-roam-persistent-mode/compare/v0.1.0...v0.2.0
-[0.1.0]: https://github.com/petter-b/pi-roam-persistent-mode/releases/tag/v0.1.0
+[0.2.0]: https://github.com/petter-b/pi-roam-stuff/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/petter-b/pi-roam-stuff/releases/tag/v0.1.0

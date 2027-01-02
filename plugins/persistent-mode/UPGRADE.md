@@ -6,7 +6,8 @@ To test without changing your running installation, [try a checkout in isolation
 
 - Finish work or use Pi Roam’s **Stop** button in each active conversation. Check external jobs separately. Save any objectives, checkpoints and evidence you’ll need. Neither version resumes the other’s runs.
 - Check the target with `pi-roam status`, `pi-roam plugin sources` and `pi-roam plugin list`. Record the exact source for `homelab.persistent` and keep a copy of any local edits. These examples target the running default Pi. For another Pi, add the same `--pi NAME` or `--dir PATH` to **every** command.
-- The examples assume a single Git source installed with `plugin install`. For an installed folder, use its recorded source instead. Don’t remove a shared source containing other plugins or install two copies of `homelab.persistent`.
+- The GitHub repository is now `petter-b/pi-roam-stuff`, but an earlier installation can still be recorded as `git:github.com/petter-b/pi-roam-persistent-mode@v0.1.0` or `git:github.com/petter-b/pi-roam-persistent-mode@v0.2.0`. If the recorded source uses the old name, substitute that identifier in the removal command below. The plugin ID `homelab.persistent` and package name `pi-roam-persistent-mode` have not changed.
+- The examples chain the commands so a failed removal stops the switch. Replace the source in the removal command with the exact recorded source if it differs, including for a folder install. Don’t remove a shared source containing other plugins or install two copies of `homelab.persistent`.
 - Check Node (26.15.1 or newer), Pi Roam (tested with 1.12.0), `pi.harness` and `pi.transcript`. Confirm the target tag exists before removing anything. If a command fails, stop and inspect `plugin sources` and `plugin list` before retrying or restoring the previous source.
 
 ## Upgrade from v0.1.0
@@ -14,8 +15,8 @@ To test without changing your running installation, [try a checkout in isolation
 Review saved prompts first. Ordinary answers now continue automatically within budget. `status`, `pause`, `resume` and `stop` alone after `!persist` are commands, and a leading `start` introduces the objective. Prefix a literal objective with `!persist start`, for example `!persist start stop`.
 
 ```sh
-pi-roam plugin remove git:github.com/petter-b/pi-roam-persistent-mode@v0.1.0
-pi-roam plugin install git:github.com/petter-b/pi-roam-persistent-mode@v0.2.0
+pi-roam plugin remove git:github.com/petter-b/pi-roam-stuff@v0.1.0 &&
+pi-roam plugin install git:github.com/petter-b/pi-roam-stuff@v0.2.0 &&
 pi-roam plugin list
 ```
 
@@ -29,11 +30,11 @@ Check `!persist status` again. Expect a finished run or a pause at the one-round
 
 ## Roll back to v0.1.0
 
-While **still on v0.2.0**, end active or paused runs with `!persist stop` and confirm with `!persist status`. Follow the preflight steps above. If the upgrade failed and the new source is absent, skip removal.
+Follow the preflight steps above. If v0.1.0 is still installed, there is nothing to roll back. If neither version is installed, skip the removal command and install v0.1.0. Otherwise, while **still on v0.2.0**, end active or paused runs with `!persist stop` and confirm with `!persist status` before removing its source.
 
 ```sh
-pi-roam plugin remove git:github.com/petter-b/pi-roam-persistent-mode@v0.2.0
-pi-roam plugin install git:github.com/petter-b/pi-roam-persistent-mode@v0.1.0
+pi-roam plugin remove git:github.com/petter-b/pi-roam-stuff@v0.2.0 &&
+pi-roam plugin install git:github.com/petter-b/pi-roam-stuff@v0.1.0 &&
 pi-roam plugin list
 ```
 
