@@ -30,6 +30,7 @@ import {
   prepareRequest,
   recordToolFailure,
   settleTurn,
+  type ActionRejection,
   type PersistentState,
 } from "./persistent-state.ts";
 import {
@@ -90,6 +91,21 @@ async function readQueuedInput(tx: Tx, previousInput: number | undefined) {
   return { nextInput, nextText };
 }
 
+const rejectionAdvice: Record<ActionRejection, string> = {
+  missing:
+    "No persistent objective. Only a person can start one with !persist <objective>.",
+  paused:
+    "The run is paused. Only a person can send !persist resume while budget remains.",
+  budget:
+    "The run is paused with no usable budget. A person must start a new run to continue.",
+  done: "The run is already done. Do not retry.",
+  stopped: "The run was stopped. Do not retry.",
+  report:
+    "This turn is report-only. Report status without working on the objective.",
+  stale: "This input or worker no longer owns the run. Do not retry.",
+  blank: "Provide a nonempty note.",
+};
+
 function persistentTools(boot: string) {
   return [
     defineTool({
@@ -140,11 +156,11 @@ function persistentTools(boot: string) {
           note: str({ min: 1, max: MAX_PERSISTENT_NOTE_LENGTH }),
         }),
         async execute({ note }, api, ctx) {
-          if (api.conversationId !== root || !note.trim())
+          if (api.conversationId !== root)
             throw Error(
-              "Persistent mode requires the main conversation and a nonempty note.",
+              `${persistentActionTools[action]} rejected: use the main conversation.`,
             );
-          const text = await api.commit(async (tx) => {
+          const result = await api.commit(async (tx) => {
             const s = await tx.doc(PersistentDoc, root);
             return executeAction(s, {
               boot,
@@ -155,7 +171,10 @@ function persistentTools(boot: string) {
               note,
             });
           }, ctx);
-          return { output: [{ type: "text", text }] };
+          const text = result.ok
+            ? result.snapshot
+            : `${persistentActionTools[action]} rejected: no change applied. ${rejectionAdvice[result.reason]} Check persistent_status before taking further action.`;
+          return { isError: !result.ok, output: [{ type: "text", text }] };
         },
       }),
     ),

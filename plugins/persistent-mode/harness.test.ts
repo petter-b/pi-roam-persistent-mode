@@ -344,6 +344,9 @@ await test("queued status observes without spending the pending round", async (t
   ]);
   await send("!persist [2 5] work");
   await report;
+  const denied = await latestToolResult(root);
+  assert.equal(denied?.isError, true);
+  assert.match(JSON.stringify(denied.content), /report-only/);
   assert.deepEqual(
     (
       await harness.snapshot(PersistentDoc, root.id, ctx)
@@ -643,7 +646,7 @@ await test("malformed start preserves a paused run and status exposes a denied r
   assert.equal(results.length, 2);
   assert.match(
     JSON.stringify(results.find((m) => m.toolName === "persistent_finish")),
-    /No active persistent run/,
+    /persistent_finish rejected:.*paused.*no usable budget/,
   );
   const statusResult = results.find((m) => m.toolName === "persistent_status");
   const part = statusResult?.content[0];
@@ -704,3 +707,49 @@ await test("persistent_history projects receipts without disclosing notes or cha
   assert.doesNotMatch(text + JSON.stringify(after?.history), /secret/);
   assert.doesNotMatch(text, /toolTask|boot/);
 });
+
+for (const action of ["progress", "finish", "pause", "stop"])
+  await test(`persistent_${action} reports rejection after a subagent interrupts work`, async (t) => {
+    let placed!: Promise<unknown>;
+    const { send, submit, harness, root } = await session(t, [
+      call("progress", "checkpoint"),
+      async () => {
+        placed = (
+          await submit("report", {
+            kind: "subagent",
+            conversation: ids.conversation("2"),
+            name: "child",
+            outcome: "answered",
+          })
+        ).wait(ctx);
+        return reply("more");
+      },
+      call(action, "private note"),
+      reply("reported"),
+    ]);
+    await send("!persist [3 5] private objective");
+    await placed;
+    const state = await harness.snapshot(PersistentDoc, root.id, ctx);
+    assert.equal(state?.run?.status, "paused");
+    assert.equal(state.run.completedRounds, 1);
+    assert.equal(state.run.progress, "checkpoint");
+    assert.deepEqual(
+      state.history?.current.events.map((e) => e.code),
+      [
+        "workPrepared:person",
+        "checkpoint",
+        "continueRequested",
+        "interrupted:queued input",
+      ],
+    );
+    const result = await latestToolResult(root);
+    assert.equal(result?.toolName, `persistent_${action}`);
+    assert.equal(result.isError, true, JSON.stringify(result.content));
+    const part = result.content[0];
+    assert.equal(part?.type, "text");
+    assert.ok(part.text.includes(`persistent_${action} rejected`));
+    assert.match(part.text, /paused/);
+    assert.match(part.text, /persistent_status/);
+    assert.match(part.text, /person.*!persist resume/);
+    assert.doesNotMatch(part.text, /private/);
+  });
