@@ -165,7 +165,7 @@ await test("stop via input is terminal; a later start replaces it", () => {
   assert.equal(replaced.objective, "fresh");
 });
 
-await test("executeAction: progress records progress, blank note ignored, fences boot/input/notice", () => {
+await test("executeAction: progress records progress, blank note rejected, fences boot/input/notice", () => {
   const s = fresh();
   request(s);
   executeAction(s, {
@@ -176,21 +176,24 @@ await test("executeAction: progress records progress, blank note ignored, fences
   });
   assert.equal(currentRun(s).progress, "wrote tests");
   assert.equal(currentRun(s).status, "active");
-  executeAction(s, {
-    boot: "boot1",
-    input: 1,
-    action: "progress",
-    note: "   ",
-  });
+  assert.deepEqual(
+    executeAction(s, {
+      boot: "boot1",
+      input: 1,
+      action: "progress",
+      note: "   ",
+    }),
+    { ok: false, reason: "blank" },
+  );
   assert.equal(currentRun(s).progress, "wrote tests");
-  assert.equal(
+  assert.deepEqual(
     executeAction(s, {
       boot: "boot2",
       input: 1,
       action: "finish",
       note: "stale boot",
     }),
-    "No active persistent run for this input.",
+    { ok: false, reason: "stale" },
   );
   assert.equal(currentRun(s).status, "active");
 });
@@ -207,31 +210,35 @@ await test("executeAction: finish/pause/stop set terminal or paused status", () 
       boot: "boot1",
       input: 1,
       action,
+      now: 1,
       note: "reason",
     });
     assert.equal(currentRun(s).status, status, action);
-    assert.equal(out, formatStatusSnapshot(s.run));
+    assert.deepEqual(out, {
+      ok: true,
+      snapshot: formatStatusSnapshot(s.run, 1),
+    });
   }
 });
 
 await test("executeAction is rejected with no run or a non-active run", () => {
   const empty = fresh();
-  assert.equal(
+  assert.deepEqual(
     executeAction(empty, {
       boot: "boot1",
       input: 1,
       action: "progress",
       note: "x",
     }),
-    "No active persistent run for this input.",
+    { ok: false, reason: "missing" },
   );
   for (const action of ["progress", "finish", "pause", "stop"] as const) {
     const s = fresh();
     request(s);
     executeAction(s, { boot: "boot1", input: 1, action: "finish", note: "ok" });
-    assert.equal(
+    assert.deepEqual(
       executeAction(s, { boot: "boot1", input: 1, action, note: "late" }),
-      "No active persistent run for this input.",
+      { ok: false, reason: "done" },
       action,
     );
     assert.equal(currentRun(s).status, "done", action);
@@ -487,14 +494,14 @@ await test("legacy report checkpoints stay read-only regardless of saved wording
   const prompt = request(s);
   assert.match(prompt ?? "", /status only/);
   assert.doesNotMatch(prompt ?? "", /untrusted wording/);
-  assert.match(
+  assert.deepEqual(
     executeAction(s, {
       boot: "boot1",
       input: 1,
       action: "finish",
       note: "not allowed",
     }),
-    /No active/,
+    { ok: false, reason: "report" },
   );
   assert.equal(currentRun(s).status, "active");
 });
@@ -551,14 +558,14 @@ await test("legacy report mode fences tool and settlement callbacks before reque
   const before = structuredClone(s.run);
   recordToolFailure(s, 1);
   assert.equal(currentRun(s).failed, false);
-  assert.match(
+  assert.deepEqual(
     executeAction(s, {
       boot: "boot1",
       input: 1,
       action: "finish",
       note: "unexpected",
     }),
-    /No active/,
+    { ok: false, reason: "report" },
   );
   assert.match(
     settleTurn(s, {
@@ -879,3 +886,16 @@ for (const mismatch of [{ round: 1 }, { completedRounds: 0 }])
       assert.equal(currentRun(s).completedRounds, 1);
     },
   );
+
+await test("stale or absent input cannot change the run or its history", () => {
+  const s = fresh();
+  request(s);
+  const before = structuredClone(s);
+  for (const input of [undefined, 2]) {
+    assert.deepEqual(
+      executeAction(s, { boot: "boot1", input, action: "stop", note: "late" }),
+      { ok: false, reason: "stale" },
+    );
+    assert.deepEqual(s, before);
+  }
+});

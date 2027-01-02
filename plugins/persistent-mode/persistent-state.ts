@@ -371,6 +371,33 @@ export function prepareRequest(
   return formatPrompt(s, req.now);
 }
 
+/** A refusal never carries a snapshot or writes a history receipt. */
+export type ActionRejection =
+  | "missing"
+  | "paused"
+  | "budget"
+  | "done"
+  | "stopped"
+  | "report"
+  | "stale"
+  | "blank";
+
+function actionRejection(
+  s: PersistentState,
+  req: { boot: string; input: number | undefined; note: string },
+  now: number,
+): ActionRejection | undefined {
+  const run = s.run;
+  if (!run) return "missing";
+  if (run.status === "paused" && budgetLimit(run, now)) return "budget";
+  if (run.status !== "active") return run.status;
+  if (isReportTurn(s)) return "report";
+  if (!ownsPersistentInput(s, req)) return "stale";
+  if (!req.note.trim()) return "blank";
+  return undefined;
+}
+
+/** Check authority and apply the lifecycle action in the same transaction. */
 export function executeAction(
   s: PersistentState,
   req: {
@@ -381,17 +408,17 @@ export function executeAction(
     action: PersistentAction;
     note: string;
   },
-): string {
-  if (
-    isReportTurn(s) ||
-    s.run?.status !== "active" ||
-    !ownsPersistentInput(s, req)
-  )
-    return "No active persistent run for this input.";
-  const history = observeHistory(s, req.now ?? Date.now());
+): { ok: true; snapshot: string } | { ok: false; reason: ActionRejection } {
+  const now = req.now ?? Date.now();
+  const reason = actionRejection(s, req, now);
+  if (reason) return { ok: false, reason };
+  const history = observeHistory(s, now);
   applyAction(s, req.action, req.note, history, "tool", req.toolTask);
   history.save();
-  return formatStatusSnapshot(s.run, req.now, s.lastResume);
+  return {
+    ok: true,
+    snapshot: formatStatusSnapshot(s.run, req.now, s.lastResume),
+  };
 }
 
 export function recordToolFailure(s: PersistentState, task: number) {

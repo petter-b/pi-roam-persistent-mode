@@ -80,7 +80,9 @@ A normal answer now requests another round automatically. The agent can use thes
 | `persistent_stop`     | `note`: explain why to end the run.                         |
 | `persistent_status`   | No arguments. Read the current snapshot.                    |
 
-Tool results have native transcript cards. Each card is a snapshot, not a live control. Notes must contain text and are limited to 4,000 characters. Legacy `DONE: evidence`, `PAUSE: reason` and `STOP: reason` lines also end the loop. Bare `DONE:` or `PAUSE:` pauses with a missing-evidence message. Bare `STOP:` still stops. `CONTINUE:` still works but is optional. The plugin records evidence; it does not independently verify it.
+**Unreleased:** Rejected lifecycle calls return a tool error, not a status card. The error names the action and explains why it did not apply. Check `persistent_status` before reporting success or retrying. Only a person can resume a paused run, and only while budget remains.
+
+Successful tool results have native transcript cards. Each card is a snapshot, not a live control. Notes must contain text and are limited to 4,000 characters. Legacy `DONE: evidence`, `PAUSE: reason` and `STOP: reason` lines also end the loop. Bare `DONE:` or `PAUSE:` pauses with a missing-evidence message. Bare `STOP:` still stops. `CONTINUE:` still works but is optional. The plugin records evidence; it does not independently verify it.
 
 The plugin pauses after three consecutive failed rounds (tool errors, empty answers or answers starting with `ERROR:` or `FAILED:`) or three consecutive matching answers after whitespace normalization and truncation to 2,000 characters. These are heuristics, not semantic progress checks. Native aborts and run failures interrupt the loop. Exhausted budgets require a new start. **The deadline limits continuation, not tokens or the duration of a running tool.**
 
